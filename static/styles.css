@@ -1,0 +1,460 @@
+:root {
+  font-family: system-ui, "Noto Sans TC", sans-serif;
+  background: #f4f7fb;
+  color: #172033;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 24px;
+  background: #102a56;
+  color: white;
+}
+
+h1 {
+  font-size: 22px;
+  margin: 0;
+}
+
+.subtitle {
+  margin-top: 5px;
+  font-size: 13px;
+  opacity: .82;
+}
+
+h2 {
+  margin: 0 0 12px;
+  font-size: 18px;
+}
+
+h3 {
+  margin: 16px 0 8px;
+}
+
+main {
+  padding: 18px;
+  max-width: 1600px;
+  margin: auto;
+}
+
+.card {
+  background: white;
+  border-radius: 16px;
+  box-shadow: 0 6px 24px rgba(16,42,86,.08);
+  padding: 16px;
+}
+
+.controls {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+
+button,
+.fileBtn {
+  border: 0;
+  background: #2057b8;
+  color: white;
+  padding: 10px 14px;
+  border-radius: 10px;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.fileBtn {
+  display: inline-block;
+}
+
+.metrics {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+/* 3 欄式主佈局：
+   第 1 欄：RGB 畫面（上）+ 事件紀錄（下）
+   第 2 欄：純骨架畫面（上）+ 模擬通知（下）
+   第 3 欄：AI Agent 視窗（位於純骨架畫面右側，縱向跨兩列）
+*/
+.grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.05fr;
+  grid-template-areas:
+    "rgb       skeleton agent"
+    "events    notify   agent";
+  gap: 16px;
+  align-items: stretch;
+}
+
+.rgbPanel {
+  grid-area: rgb;
+}
+
+.eventsCard {
+  grid-area: events;
+  display: flex;
+  flex-direction: column;
+}
+
+.skeletonPanel {
+  grid-area: skeleton;
+}
+
+.notifyCard {
+  grid-area: notify;
+  display: flex;
+  flex-direction: column;
+  transition: box-shadow 0.3s ease, border-color 0.3s ease;
+}
+
+@keyframes alarmBorderPulse {
+  0% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.7); border-color: #dc2626; }
+  50% { box-shadow: 0 0 0 8px rgba(220, 38, 38, 0.25); border-color: #ef4444; }
+  100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0); border-color: transparent; }
+}
+
+.alarmFlash {
+  animation: alarmBorderPulse 0.8s ease-in-out infinite;
+  border: 2px solid #dc2626 !important;
+}
+
+.agentCard {
+  grid-area: agent;
+  display: flex;
+  flex-direction: column;
+}
+
+.panelHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.panelHeader h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.panelTag {
+  font-size: 12px;
+  color: #64748b;
+  background: #f1f5f9;
+  padding: 3px 8px;
+  border-radius: 6px;
+}
+
+.badgeCount {
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+  background: #f1f5f9;
+  padding: 2px 8px;
+  border-radius: 12px;
+}
+
+.agentPulse {
+  font-size: 12px;
+  color: #16a34a;
+  background: #dcfce7;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+.panel video,
+.panel canvas,
+.panel img {
+  width: 100%;
+  background: #09111f;
+  border-radius: 12px;
+  aspect-ratio: 4/3;
+  object-fit: contain;
+  display: block;
+}
+
+/* 事件紀錄與模擬通知：固定/上限長度 + 拉 bar */
+.scrollLog {
+  max-height: 250px;
+  min-height: 180px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+
+.scrollLog::-webkit-scrollbar,
+.chatLog::-webkit-scrollbar {
+  width: 6px;
+}
+
+.scrollLog::-webkit-scrollbar-track,
+.chatLog::-webkit-scrollbar-track {
+  background: #f1f5f9;
+  border-radius: 4px;
+}
+
+.scrollLog::-webkit-scrollbar-thumb,
+.chatLog::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 4px;
+}
+
+.scrollLog::-webkit-scrollbar-thumb:hover,
+.chatLog::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+.emptyState {
+  color: #94a3b8;
+  font-size: 13px;
+  text-align: center;
+  padding: 40px 10px;
+}
+
+.chatLog {
+  flex: 1;
+  min-height: 320px;
+  max-height: 520px;
+  overflow-y: auto;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  padding: 12px;
+  border-radius: 12px;
+}
+
+.msg {
+  margin: 8px 0;
+  padding: 9px 12px;
+  border-radius: 12px;
+  max-width: 90%;
+  line-height: 1.45;
+  font-size: 14px;
+}
+
+.user {
+  margin-left: auto;
+  background: #dbe9ff;
+  color: #1e3a8a;
+}
+
+.ai {
+  background: #e8f7e9;
+  color: #14532d;
+}
+
+.chatControls {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.chatControls input {
+  flex: 1;
+  padding: 10px 12px;
+  border: 1px solid #ccd6e6;
+  border-radius: 10px;
+  font-size: 14px;
+}
+
+.chatControls input:focus {
+  outline: none;
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px rgba(37,99,235,0.15);
+}
+
+.badge {
+  background: #2c7be5;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 13px;
+}
+
+.eventRow {
+  padding: 8px 4px;
+  border-bottom: 1px solid #edf2f7;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.eventRow:last-child {
+  border-bottom: none;
+}
+
+.eventHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.eventBadge {
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.5px;
+}
+
+.eventBadge.fall {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.eventBadge.adl {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.eventTime {
+  color: #64748b;
+  font-size: 12px;
+  font-family: monospace;
+}
+
+.eventDetail {
+  color: #334155;
+  font-size: 12px;
+}
+
+.notifyRow {
+  padding: 8px 4px;
+  border-bottom: 1px solid #edf2f7;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.notifyRow:last-child {
+  border-bottom: none;
+}
+
+.notifyHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.notifyTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  font-weight: 700;
+  font-size: 11px;
+}
+
+.notifyTag.sms {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.notifyTag.call {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.notifyTag.report119 {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.notifyTime {
+  color: #94a3b8;
+  font-size: 11px;
+  font-family: monospace;
+}
+
+.notifyMsg {
+  color: #1e293b;
+  font-size: 13px;
+}
+
+.btnSafe {
+  background: #16a34a;
+  color: white;
+  border: none;
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-weight: bold;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.btnSafe:hover {
+  background: #15803d;
+}
+
+.btnHelp {
+  background: #dc2626;
+  color: white;
+  border: none;
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-weight: bold;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.btnHelp:hover {
+  background: #b91c1c;
+}
+
+.agentFooter {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
+.switch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: #475569;
+  cursor: pointer;
+}
+
+@media (max-width: 960px) {
+  .grid {
+    grid-template-columns: 1fr 1fr;
+    grid-template-areas:
+      "rgb    skeleton"
+      "events notify"
+      "agent  agent";
+  }
+}
+
+@media (max-width: 640px) {
+  .grid {
+    grid-template-columns: 1fr;
+    grid-template-areas:
+      "rgb"
+      "events"
+      "skeleton"
+      "notify"
+      "agent";
+  }
+}

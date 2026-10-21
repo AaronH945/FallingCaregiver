@@ -1,0 +1,24 @@
+{
+  "metrics": {
+    "accuracy": 0.9210526315789473,
+    "balanced_accuracy": 0.9117647058823529,
+    "precision_fall": 1.0,
+    "sensitivity_fall": 0.8235294117647058,
+    "specificity_adl": 1.0,
+    "f1_fall": 0.9032258064516129,
+    "macro_f1": 0.9182795698924731,
+    "roc_auc": 0.9915966386554621,
+    "pr_auc": 0.9895953479430989,
+    "n": 38,
+    "threshold": 0.5,
+    "tn": 21,
+    "fp": 0,
+    "fn": 3,
+    "tp": 14,
+    "fold": 5,
+    "seed": 42,
+    "model_seed": 542,
+    "source_run": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_scratch/20261017_211057"
+  },
+  "reused": true
+}

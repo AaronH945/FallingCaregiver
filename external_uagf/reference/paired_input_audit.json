@@ -1,0 +1,71 @@
+{
+  "le2i": {
+    "root": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/data/le2i_fullseq_mmpose",
+    "n": 190,
+    "adl": 106,
+    "fall": 84,
+    "groups": 107,
+    "rejected": 0,
+    "example": {
+      "path": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/data/le2i_fullseq_mmpose/adl/Coffee_room_01_video (1)_adl.npz",
+      "y": 0,
+      "group": "coffee_room_01_video (1)",
+      "frames": 23,
+      "camera": null,
+      "source_key": "pose17",
+      "raw_shape": [
+        3,
+        23,
+        17,
+        1
+      ],
+      "valid_ratio": 0.8260869565217391
+    }
+  },
+  "urfall": {
+    "root": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/data/ur_fullseq_mmpose",
+    "n": 70,
+    "adl": 40,
+    "fall": 30,
+    "groups": 70,
+    "rejected": 0,
+    "example": {
+      "path": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/data/ur_fullseq_mmpose/adl/adl-01-cam0-rgb.npz",
+      "y": 0,
+      "group": "adl-01",
+      "frames": 150,
+      "camera": 0,
+      "source_key": "pose17",
+      "raw_shape": [
+        3,
+        150,
+        17,
+        1
+      ],
+      "valid_ratio": 0.9866666666666667
+    }
+  },
+  "upfall": {
+    "root": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/data/up_fullseq_mmpose",
+    "n": 1099,
+    "adl": 595,
+    "fall": 504,
+    "groups": 17,
+    "rejected": 2,
+    "example": {
+      "path": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/data/up_fullseq_mmpose/adl/Subject10Activity10Trial1Camera1_adl.mp4_mmpose_pose_single.npz",
+      "y": 0,
+      "group": "Subject10",
+      "frames": 528,
+      "camera": 1,
+      "source_key": "pose",
+      "raw_shape": [
+        3,
+        528,
+        17,
+        1
+      ],
+      "valid_ratio": 1.0
+    }
+  }
+}

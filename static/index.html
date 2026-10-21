@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>UP-Fall UAGF 智慧跌倒監控 AI Agent</title>
+  <link rel="stylesheet" href="/static/styles.css?v=20261021_alarm"/>
+</head>
+<body>
+<header>
+  <div>
+    <h1>UP-Fall UAGF 智慧跌倒監控 AI Agent</h1>
+    <div class="subtitle">Webcam / Video · RGB · Skeleton · Voice Agent · Event Log</div>
+  </div>
+  <div class="badge" id="statusBadge">初始化中</div>
+</header>
+
+<main>
+  <section class="controls card">
+    <div>
+      <button id="startCam">📷 使用 Webcam</button>
+
+      <label class="fileBtn">
+        🎞️ 上傳影片
+        <input
+          id="videoFile"
+          type="file"
+          accept="video/*"
+          hidden
+        />
+      </label>
+
+      <button id="stopBtn">
+        ⏹ 停止
+      </button>
+    </div>
+
+    <div class="metrics">
+      <span>
+        ADL:
+        <b id="adlP">100%</b>
+      </span>
+
+      <span>
+        FALL:
+        <b id="fallP">0%</b>
+      </span>
+
+      <span>
+        Risk:
+        <b id="risk">LOW</b>
+      </span>
+
+      <span>
+        Ground:
+        <b id="ground">0.0s</b>
+      </span>
+    </div>
+  </section>
+
+  <section class="grid">
+
+    <!-- 1. RGB 畫面 (第 1 欄上方) -->
+    <div class="card panel rgbPanel">
+      <div class="panelHeader">
+        <h2>RGB 畫面</h2>
+        <span class="panelTag">Camera / Video</span>
+      </div>
+
+      <video
+        id="rgbVideo"
+        autoplay
+        muted
+        playsinline
+        controls
+      ></video>
+
+      <img
+        id="rgbImg"
+        alt="RGB 串流畫面"
+        style="display:none; width:100%; border-radius:12px; aspect-ratio:4/3; object-fit:contain; background:#09111f;"
+      />
+
+      <canvas
+        id="captureCanvas"
+        hidden
+      ></canvas>
+    </div>
+
+    <!-- 2. 事件紀錄 (位於 RGB 畫面正下方) -->
+    <div class="card eventsCard">
+      <div class="panelHeader">
+        <h2>📋 事件紀錄</h2>
+        <span class="badgeCount" id="eventCount">0 筆</span>
+      </div>
+      <div id="eventLog" class="scrollLog">
+        <div class="emptyState">尚無事件紀錄</div>
+      </div>
+    </div>
+
+    <!-- 3. 純骨架畫面 (第 2 欄上方) -->
+    <div class="card panel skeletonPanel">
+      <div class="panelHeader">
+        <h2>純骨架畫面</h2>
+        <span class="panelTag">2D Pose (HRNet / YOLO)</span>
+      </div>
+
+      <canvas
+        id="skeletonCanvas"
+        width="640"
+        height="480"
+      ></canvas>
+    </div>
+
+    <!-- 4. 模擬通知 (位於純骨架畫面正下方) -->
+    <div class="card notifyCard">
+      <div class="panelHeader">
+        <h2>🚨 模擬通知</h2>
+        <span class="badgeCount" id="notifyCount">0 則</span>
+      </div>
+      <div id="notifyLog" class="scrollLog">
+        <div class="emptyState">尚無模擬通報發出</div>
+      </div>
+    </div>
+
+    <!-- 5. AI Agent 視窗 (位於純骨架畫面右側，縱向跨行) -->
+    <div class="card agentCard">
+      <div class="panelHeader">
+        <h2>🤖 AI Agent 守護對話</h2>
+        <span class="agentPulse">即時聆聽守護中</span>
+      </div>
+
+      <div
+        id="chatLog"
+        class="chatLog"
+      ></div>
+
+      <div id="quickReplies" style="display:none; margin: 10px 0; gap: 8px; flex-wrap: wrap;">
+        <button id="replySafeBtn" type="button" class="btnSafe">
+          🟢 我沒事
+        </button>
+        <button id="replyHelpBtn" type="button" class="btnHelp">
+          🚨 我需要幫忙
+        </button>
+      </div>
+
+      <div class="chatControls">
+        <button id="micBtn" title="開啟麥克風語音輸入">
+          🎤
+        </button>
+
+        <input
+          id="chatInput"
+          placeholder="例如：在地上撿筆沒事 / 站不起來"
+        />
+
+        <button id="sendBtn">
+          送出
+        </button>
+      </div>
+
+      <div class="agentFooter">
+        <label class="switch">
+          <input
+            id="ttsToggle"
+            type="checkbox"
+            checked
+          />
+          語音輸出 (TTS)
+        </label>
+      </div>
+    </div>
+
+  </section>
+</main>
+
+<script src="/static/app.js?v=20261021_automic"></script>
+</body>
+</html>

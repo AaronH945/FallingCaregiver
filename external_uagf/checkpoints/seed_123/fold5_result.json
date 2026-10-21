@@ -1,0 +1,105 @@
+{
+  "metrics": {
+    "n": 38,
+    "threshold": 0.565,
+    "accuracy": 0.9210526315789473,
+    "balanced_accuracy": 0.9173669467787114,
+    "precision_fall": 0.9375,
+    "sensitivity_fall": 0.8823529411764706,
+    "specificity_adl": 0.9523809523809523,
+    "f1_fall": 0.9090909090909091,
+    "macro_f1": 0.919661733615222,
+    "roc_auc": 0.9859943977591037,
+    "pr_auc": 0.984640522875817,
+    "tn": 20,
+    "fp": 1,
+    "fn": 2,
+    "tp": 15,
+    "fold": 5,
+    "seed": 123,
+    "model_seed": 623,
+    "n_train": 121,
+    "n_val": 31,
+    "n_test": 38,
+    "gate_mean": [
+      0.42945170402526855,
+      0.2682514190673828,
+      0.30229678750038147
+    ]
+  },
+  "history": [
+    {
+      "epoch": 1,
+      "loss": 0.927130717723096,
+      "val_macro_f1": 0.9348739495798319,
+      "threshold": 0.71
+    },
+    {
+      "epoch": 2,
+      "loss": 0.6710290298110149,
+      "val_macro_f1": 0.9671957671957672,
+      "threshold": 0.5
+    },
+    {
+      "epoch": 3,
+      "loss": 0.48312862412851365,
+      "val_macro_f1": 0.9676071055381401,
+      "threshold": 0.19313274323940277
+    },
+    {
+      "epoch": 4,
+      "loss": 0.3936444424459192,
+      "val_macro_f1": 1.0,
+      "threshold": 0.565
+    },
+    {
+      "epoch": 5,
+      "loss": 0.33134084304825207,
+      "val_macro_f1": 1.0,
+      "threshold": 0.9802786111831665
+    },
+    {
+      "epoch": 6,
+      "loss": 0.3966843509038941,
+      "val_macro_f1": 1.0,
+      "threshold": 0.5
+    },
+    {
+      "epoch": 7,
+      "loss": 0.3629995329213924,
+      "val_macro_f1": 1.0,
+      "threshold": 0.5
+    },
+    {
+      "epoch": 8,
+      "loss": 0.17725369288418136,
+      "val_macro_f1": 1.0,
+      "threshold": 0.5
+    },
+    {
+      "epoch": 9,
+      "loss": 0.09172416266176056,
+      "val_macro_f1": 1.0,
+      "threshold": 0.5149999999999999
+    },
+    {
+      "epoch": 10,
+      "loss": 0.09585941987509122,
+      "val_macro_f1": 1.0,
+      "threshold": 0.5
+    },
+    {
+      "epoch": 11,
+      "loss": 0.0977153176609732,
+      "val_macro_f1": 1.0,
+      "threshold": 0.5
+    },
+    {
+      "epoch": 12,
+      "loss": 0.042396344694873835,
+      "val_macro_f1": 1.0,
+      "threshold": 0.5
+    }
+  ],
+  "reused": false
+}

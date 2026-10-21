@@ -1,0 +1,15 @@
+{
+  "path": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/data/le2i_fullseq_mmpose/adl/Coffee_room_01_video (10)_adl.npz",
+  "y": 0,
+  "group": "coffee_room_01_video (10)",
+  "frames": 186,
+  "camera": null,
+  "source_key": "pose17",
+  "raw_shape": [
+    3,
+    186,
+    17,
+    1
+  ],
+  "valid_ratio": 1.0
+}

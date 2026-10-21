@@ -1,0 +1,20 @@
+{
+  "training_seeds": [
+    42,
+    123,
+    2026
+  ],
+  "outer_split_seed": 42,
+  "parameter_audit": {
+    "no_se": {
+      "total": 4055707,
+      "trainable": 4055707,
+      "motion_se": 0
+    },
+    "motion_se": {
+      "total": 4064171,
+      "trainable": 4064171,
+      "motion_se": 8464
+    }
+  }
+}

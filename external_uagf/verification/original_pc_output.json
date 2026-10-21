@@ -1,0 +1,29 @@
+{
+  "passed": true,
+  "strict_checkpoints_loaded": 15,
+  "preprocessing_exact_match": true,
+  "original_probabilities": [
+    0.6703606843948364,
+    0.3296392858028412
+  ],
+  "runtime_result": {
+    "adl_probability": 0.6703606843948364,
+    "fall_probability": 0.3296392858028412,
+    "label": "ADL",
+    "raw_label": "ADL",
+    "decision_threshold": 0.7,
+    "source": "LE2I_UAGF_MOTION_SE",
+    "seed": 42,
+    "fold": 1,
+    "gate_weights": [
+      0.38343340158462524,
+      0.31989434361457825,
+      0.2966722548007965
+    ]
+  },
+  "tolerance": {
+    "rtol": 1e-06,
+    "atol": 1e-07
+  },
+  "device": "cpu"
+}

@@ -1,0 +1,15 @@
+{
+  "torch": "2.11.0",
+  "numpy": "1.26.4",
+  "scikit-learn": "1.7.2",
+  "tqdm": "4.67.1",
+  "python": "3.11.5 (main, Sep 11 2023, 13:54:46) [GCC 11.2.0]",
+  "torchvision": "0.26.0",
+  "opencv-python": "4.11.0.86",
+  "opencv-python-headless": "4.10.0.84",
+  "xgboost": null,
+  "mmpose": null,
+  "mmdet": null,
+  "mmcv": null,
+  "mmengine": null
+}

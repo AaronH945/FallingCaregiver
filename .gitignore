@@ -1,0 +1,74 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyd
+
+# C extensions
+*.so
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual Environments
+venv/
+env/
+ENV/
+.venv/
+
+# Environment Variables
+.env
+.env.local
+
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+events.db
+
+# Large archives and extracted bundles
+*.zip
+*.tar.gz
+*.rar
+uagf_forward_le2i/
+uagf_forward_le2i.zip
+uagf_upfall.zip
+
+# Media files / Large test videos
+*.avi
+*.mp4
+*.mkv
+scratch/uploads/
+scratch/*.avi
+scratch/*.mp4
+test.mp4
+
+# Model weights exceeding GitHub 100MB limit
+*.pth
+external_uagf/pose_assets/*.pth
+
+# IDE and Editor files
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db

@@ -1,0 +1,187 @@
+{
+  "dataset": "le2i",
+  "model": "UAGF Motion-SE",
+  "mode": "scratch",
+  "protocol": "5-fold stratified group/subject-disjoint CV",
+  "folds": [
+    {
+      "n": 40,
+      "threshold": 0.7,
+      "accuracy": 0.875,
+      "balanced_accuracy": 0.8813131313131313,
+      "precision_fall": 0.8095238095238095,
+      "sensitivity_fall": 0.9444444444444444,
+      "specificity_adl": 0.8181818181818182,
+      "f1_fall": 0.8717948717948718,
+      "macro_f1": 0.8749218261413383,
+      "roc_auc": 0.8914141414141414,
+      "pr_auc": 0.8277703524242793,
+      "tn": 18,
+      "fp": 4,
+      "fn": 1,
+      "tp": 17,
+      "fold": 1,
+      "seed": 142,
+      "gate_mean": [
+        0.3794376254081726,
+        0.3263525664806366,
+        0.2942098081111908
+      ]
+    },
+    {
+      "n": 38,
+      "threshold": 0.16482919454574585,
+      "accuracy": 1.0,
+      "balanced_accuracy": 1.0,
+      "precision_fall": 1.0,
+      "sensitivity_fall": 1.0,
+      "specificity_adl": 1.0,
+      "f1_fall": 1.0,
+      "macro_f1": 1.0,
+      "roc_auc": 1.0,
+      "pr_auc": 1.0,
+      "tn": 21,
+      "fp": 0,
+      "fn": 0,
+      "tp": 17,
+      "fold": 2,
+      "seed": 242,
+      "gate_mean": [
+        0.35580769181251526,
+        0.30392542481422424,
+        0.34026697278022766
+      ]
+    },
+    {
+      "n": 37,
+      "threshold": 0.5499999999999999,
+      "accuracy": 0.9459459459459459,
+      "balanced_accuracy": 0.9375,
+      "precision_fall": 1.0,
+      "sensitivity_fall": 0.875,
+      "specificity_adl": 1.0,
+      "f1_fall": 0.9333333333333333,
+      "macro_f1": 0.9439393939393939,
+      "roc_auc": 0.9761904761904762,
+      "pr_auc": 0.9791666666666666,
+      "tn": 21,
+      "fp": 0,
+      "fn": 2,
+      "tp": 14,
+      "fold": 3,
+      "seed": 342,
+      "gate_mean": [
+        0.32141679525375366,
+        0.38829174637794495,
+        0.290291428565979
+      ]
+    },
+    {
+      "n": 37,
+      "threshold": 0.5,
+      "accuracy": 0.972972972972973,
+      "balanced_accuracy": 0.96875,
+      "precision_fall": 1.0,
+      "sensitivity_fall": 0.9375,
+      "specificity_adl": 1.0,
+      "f1_fall": 0.967741935483871,
+      "macro_f1": 0.9722430607651913,
+      "roc_auc": 1.0,
+      "pr_auc": 1.0,
+      "tn": 21,
+      "fp": 0,
+      "fn": 1,
+      "tp": 15,
+      "fold": 4,
+      "seed": 442,
+      "gate_mean": [
+        0.3354833126068115,
+        0.34381499886512756,
+        0.3207017183303833
+      ]
+    },
+    {
+      "n": 38,
+      "threshold": 0.5,
+      "accuracy": 0.9210526315789473,
+      "balanced_accuracy": 0.9117647058823529,
+      "precision_fall": 1.0,
+      "sensitivity_fall": 0.8235294117647058,
+      "specificity_adl": 1.0,
+      "f1_fall": 0.9032258064516129,
+      "macro_f1": 0.9182795698924731,
+      "roc_auc": 0.9915966386554621,
+      "pr_auc": 0.9895953479430989,
+      "tn": 21,
+      "fp": 0,
+      "fn": 3,
+      "tp": 14,
+      "fold": 5,
+      "seed": 542,
+      "gate_mean": [
+        0.34261563420295715,
+        0.309298574924469,
+        0.34808585047721863
+      ]
+    }
+  ],
+  "mean_std": {
+    "accuracy": {
+      "mean": 0.9429943100995732,
+      "std": 0.04811897890928691
+    },
+    "balanced_accuracy": {
+      "mean": 0.939865567439097,
+      "std": 0.04656743102644984
+    },
+    "precision_fall": {
+      "mean": 0.9619047619047618,
+      "std": 0.08518354199999198
+    },
+    "sensitivity_fall": {
+      "mean": 0.91609477124183,
+      "std": 0.06811589608966657
+    },
+    "specificity_adl": {
+      "mean": 0.9636363636363636,
+      "std": 0.08131156281817414
+    },
+    "f1_fall": {
+      "mean": 0.9352191894127377,
+      "std": 0.050754456710941954
+    },
+    "macro_f1": {
+      "mean": 0.9418767701476793,
+      "std": 0.04833339492011609
+    },
+    "roc_auc": {
+      "mean": 0.9718402512520159,
+      "std": 0.04599875363258031
+    },
+    "pr_auc": {
+      "mean": 0.959306473406809,
+      "std": 0.07403634332762891
+    }
+  },
+  "pooled_at_0.5": {
+    "n": 190,
+    "threshold": 0.5,
+    "accuracy": 0.9105263157894737,
+    "balanced_accuracy": 0.9111635220125787,
+    "precision_fall": 0.8850574712643678,
+    "sensitivity_fall": 0.9166666666666666,
+    "specificity_adl": 0.9056603773584906,
+    "f1_fall": 0.9005847953216374,
+    "macro_f1": 0.9096225412014886,
+    "roc_auc": 0.9782120395327942,
+    "pr_auc": 0.9743025325936987,
+    "tn": 96,
+    "fp": 10,
+    "fn": 7,
+    "tp": 77
+  },
+  "records": 190,
+  "unique_groups": 107,
+  "ur_cam0_only": false,
+  "temperature_scaling": false
+}
