@@ -1,0 +1,903 @@
+/**
+ * UP-Fall & Le2i UAGF 智慧跌倒監控 AI Agent
+ * GitHub Pages 線上展示版 & 自訂後端連線雙模組
+ */
+
+let isDemoMode = true;
+let backendBaseUrl = "";
+let sessionId = "DEMO-PAGES";
+let ws = null;
+let stream = null;
+let frameTimer = null;
+let noResponseTimer = null;
+let lastFallAlarmTimestamp = 0;
+let demoAnimTimer = null;
+
+const video = document.getElementById("rgbVideo");
+const capture = document.getElementById("captureCanvas");
+const sk = document.getElementById("skeletonCanvas");
+const ctx = sk.getContext("2d");
+
+// ==========================================
+// Web Audio 警示音 (無須外部音檔，支援任何瀏覽器)
+// ==========================================
+function playAlarmSound() {
+  try {
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContext) return;
+    const audioCtx = new AudioContext();
+
+    function beep(freq, startTime, duration) {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, startTime);
+      gain.gain.setValueAtTime(0.3, startTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, startTime + duration);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(startTime);
+      osc.stop(startTime + duration);
+    }
+
+    const now = audioCtx.currentTime;
+    beep(880, now, 0.15);
+    beep(1174, now + 0.18, 0.2);
+    beep(880, now + 0.42, 0.15);
+    beep(1174, now + 0.60, 0.35);
+  } catch (e) {
+    console.warn("AudioContext play failed:", e);
+  }
+}
+
+// ==========================================
+// 初始化
+// ==========================================
+async function init() {
+  const isLocal = location.hostname === "127.0.0.1" || location.hostname === "localhost";
+  
+  if (isLocal && location.port === "8000") {
+    // 本地 FastAPI 執行環境
+    backendBaseUrl = "";
+    try {
+      const r = await fetch("/api/session");
+      sessionId = (await r.json()).session_id;
+      isDemoMode = false;
+      document.getElementById("statusBadge").textContent = `Session ${sessionId}`;
+      document.getElementById("statusBadge").style.background = "#2c7be5";
+      document.getElementById("demoBanner").style.display = "none";
+      openWS();
+      refreshEvents();
+      refreshNotifications();
+      addChat("ai", "後端系統已連線。可使用 Webcam 或上傳影片開始測試。");
+      return;
+    } catch (e) {
+      console.log("Local backend not responding, fallback to Demo Mode");
+    }
+  }
+
+  // 預設為 GitHub Pages 線上體驗展示模式
+  initDemoMode();
+}
+
+function initDemoMode() {
+  isDemoMode = true;
+  sessionId = "DEMO-" + Math.random().toString(36).substring(2, 7).toUpperCase();
+  const badge = document.getElementById("statusBadge");
+  badge.textContent = "GitHub Pages 體驗模式";
+  badge.style.background = "#059669";
+
+  drawEmptySkeleton("純骨架偵測畫布 (點擊上方「模擬跌倒」體驗)");
+
+  addChat(
+    "ai",
+    "👋 歡迎來到 UP-Fall & Le2i UAGF 智慧跌倒監控 AI Agent（GitHub Pages 線上展示版）！\n\n您可以點擊上方的「💥 模擬跌倒情境」或「🚶 模擬正常步行」體驗即時骨架分析與語音守護流程；亦可點擊「⚙️ 連接後端伺服器」連線至您本機的 FastAPI 推論引擎！"
+  );
+}
+
+init();
+
+// ==========================================
+// 後端連線切換邏輯
+// ==========================================
+document.getElementById("toggleBackendConfig").onclick = () => {
+  const bar = document.getElementById("backendConfigBar");
+  bar.style.display = bar.style.display === "flex" ? "none" : "flex";
+};
+
+document.getElementById("connectBackendBtn").onclick = async () => {
+  const inputUrl = document.getElementById("backendUrlInput").value.trim().replace(/\/+$/, "");
+  if (!inputUrl) return alert("請輸入後端網址");
+
+  backendBaseUrl = inputUrl;
+  const badge = document.getElementById("statusBadge");
+  badge.textContent = "連線中...";
+  badge.style.background = "#d97706";
+
+  try {
+    const r = await fetch(`${backendBaseUrl}/api/session`);
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    sessionId = (await r.json()).session_id;
+    isDemoMode = false;
+
+    badge.textContent = `Session ${sessionId} (已連線)`;
+    badge.style.background = "#2c7be5";
+    openWS();
+    refreshEvents();
+    refreshNotifications();
+    addChat("ai", `✅ 已成功連線至自訂後端伺服器 (${backendBaseUrl})！即時監控推論已就緒。`);
+    document.getElementById("backendConfigBar").style.display = "none";
+  } catch (err) {
+    alert(`無法連線至 ${backendBaseUrl}。\n請確認該網址已啟動 FastAPI 服務且允許跨域 (CORS)。`);
+    badge.textContent = "連線失敗 (維持體驗模式)";
+    badge.style.background = "#b91c1c";
+    isDemoMode = true;
+  }
+};
+
+document.getElementById("resetDemoBtn").onclick = () => {
+  if (ws) {
+    try { ws.close(); } catch (e) {}
+  }
+  document.getElementById("backendConfigBar").style.display = "none";
+  initDemoMode();
+};
+
+// ==========================================
+// WebSocket (連線後端模式)
+// ==========================================
+function openWS() {
+  if (isDemoMode) return;
+
+  let wsUrl;
+  if (backendBaseUrl) {
+    const wsProto = backendBaseUrl.startsWith("https") ? "wss" : "ws";
+    const host = backendBaseUrl.replace(/^https?:\/\//, "");
+    wsUrl = `${wsProto}://${host}/ws/infer/${sessionId}`;
+  } else {
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    wsUrl = `${proto}://${location.host}/ws/infer/${sessionId}`;
+  }
+
+  ws = new WebSocket(wsUrl);
+
+  ws.onopen = () => {
+    console.log("WebSocket connected to", wsUrl);
+    const badge = document.getElementById("statusBadge");
+    if (!stream) {
+      badge.textContent = `Session ${sessionId} (已連線)`;
+      badge.style.background = "#2c7be5";
+    }
+  };
+
+  ws.onclose = () => {
+    if (!isDemoMode) {
+      console.warn("WebSocket closed, attempting reconnect in 3s...");
+      setTimeout(() => {
+        if (!isDemoMode && (!ws || ws.readyState === WebSocket.CLOSED)) {
+          openWS();
+        }
+      }, 3000);
+    }
+  };
+
+  ws.onerror = err => console.error("WebSocket error:", err);
+  ws.onmessage = e => handleInference(JSON.parse(e.data));
+}
+
+// ==========================================
+// Webcam / Video 控制
+// ==========================================
+document.getElementById("startCam").onclick = async () => {
+  stopSource();
+  const badge = document.getElementById("statusBadge");
+
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    alert("您的瀏覽器未允許存取相機。");
+    return;
+  }
+
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
+      audio: false
+    });
+
+    video.srcObject = stream;
+    video.style.display = "block";
+    document.getElementById("rgbImg").style.display = "none";
+    await video.play();
+
+    badge.textContent = isDemoMode ? "Webcam 運行中 (展示模式)" : "Webcam 串流中";
+    badge.style.background = "#15803d";
+    addChat("ai", "📷 攝影機已啟動。");
+
+    if (!isDemoMode) {
+      startFrameLoop();
+    } else {
+      // 體驗模式下在畫面上提示
+      drawEmptySkeleton("Webcam 運作中 (可點擊「模擬跌倒」測試警報)");
+    }
+  } catch (err) {
+    alert("無法啟動攝影機：" + err.message);
+  }
+};
+
+document.getElementById("stopBtn").onclick = () => {
+  stopSource();
+  addChat("ai", "⏹ 已停止監控串流。");
+};
+
+function stopSource() {
+  if (demoAnimTimer) {
+    clearInterval(demoAnimTimer);
+    demoAnimTimer = null;
+  }
+  if (stream) {
+    stream.getTracks().forEach(t => t.stop());
+    stream = null;
+  }
+  if (frameTimer) {
+    clearInterval(frameTimer);
+    frameTimer = null;
+  }
+  video.pause();
+  video.srcObject = null;
+  video.removeAttribute("src");
+  video.style.display = "block";
+  document.getElementById("rgbImg").style.display = "none";
+
+  const badge = document.getElementById("statusBadge");
+  badge.textContent = isDemoMode ? "體驗展示模式" : `Session ${sessionId}`;
+  badge.style.background = isDemoMode ? "#059669" : "#2c7be5";
+}
+
+function startFrameLoop() {
+  if (frameTimer) clearInterval(frameTimer);
+  capture.width = 640;
+  capture.height = 480;
+  const cctx = capture.getContext("2d");
+
+  frameTimer = setInterval(() => {
+    if (!stream || video.paused || video.ended) return;
+    cctx.drawImage(video, 0, 0, capture.width, capture.height);
+    const dataUrl = capture.toDataURL("image/jpeg", 0.6);
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ image: dataUrl }));
+    }
+  }, 100);
+}
+
+// ==========================================
+// 骨架繪製 (2D COCO Skeleton)
+// ==========================================
+const SKELETON_EDGES = [
+  [0, 1], [0, 2], [1, 3], [2, 4], // 頭部
+  [5, 6],                          // 雙肩
+  [5, 7], [7, 9],                  // 左臂
+  [6, 8], [8, 10],                 // 右臂
+  [5, 11], [6, 12],                // 軀幹
+  [11, 12],                        // 雙髖
+  [11, 13], [13, 15],              // 左腿
+  [12, 14], [14, 16]               // 右腿
+];
+
+function drawSkeleton(keypoints, statusText = "") {
+  ctx.clearRect(0, 0, sk.width, sk.height);
+  ctx.fillStyle = "#09111f";
+  ctx.fillRect(0, 0, sk.width, sk.height);
+
+  // 繪製格線美化背景
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.04)";
+  ctx.lineWidth = 1;
+  for (let x = 0; x < sk.width; x += 40) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, sk.height); ctx.stroke();
+  }
+  for (let y = 0; y < sk.height; y += 40) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(sk.width, y); ctx.stroke();
+  }
+
+  if (!keypoints || keypoints.length === 0) return;
+
+  // 骨架連線
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = "#38bdf8";
+  for (const [i, j] of SKELETON_EDGES) {
+    const p1 = keypoints[i];
+    const p2 = keypoints[j];
+    if (!p1 || !p2) continue;
+    if ((p1[2] || 1) < 0.2 || (p2[2] || 1) < 0.2) continue;
+
+    ctx.beginPath();
+    ctx.moveTo(p1[0], p1[1]);
+    ctx.lineTo(p2[0], p2[1]);
+    ctx.stroke();
+  }
+
+  // 關節點
+  for (let i = 0; i < keypoints.length; i++) {
+    const pt = keypoints[i];
+    if (!pt || (pt[2] || 1) < 0.2) continue;
+
+    ctx.beginPath();
+    ctx.arc(pt[0], pt[1], 4, 0, Math.PI * 2);
+    ctx.fillStyle = (i >= 11) ? "#f43f5e" : "#34d399";
+    ctx.fill();
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+
+  // 畫布左上方狀態文字
+  if (statusText) {
+    ctx.font = "bold 14px system-ui, sans-serif";
+    ctx.fillStyle = "#38bdf8";
+    ctx.fillText(statusText, 16, 26);
+  }
+}
+
+function drawEmptySkeleton(hint = "純骨架偵測畫布") {
+  ctx.clearRect(0, 0, sk.width, sk.height);
+  ctx.fillStyle = "#09111f";
+  ctx.fillRect(0, 0, sk.width, sk.height);
+  ctx.font = "14px system-ui, sans-serif";
+  ctx.fillStyle = "#64748b";
+  ctx.textAlign = "center";
+  ctx.fillText(hint, sk.width / 2, sk.height / 2);
+  ctx.textAlign = "start";
+}
+
+// ==========================================
+// 推論結果處理 (共用核心)
+// ==========================================
+function handleInference(d) {
+  if (d.adl_prob !== undefined) {
+    document.getElementById("adlP").textContent = `${Math.round(d.adl_prob * 100)}%`;
+  }
+  if (d.fall_prob !== undefined) {
+    document.getElementById("fallP").textContent = `${Math.round(d.fall_prob * 100)}%`;
+  }
+  if (d.risk !== undefined) {
+    const rEl = document.getElementById("risk");
+    rEl.textContent = d.risk;
+    rEl.style.color = d.risk === "HIGH" ? "#dc2626" : d.risk === "MED" ? "#d97706" : "#059669";
+  }
+  if (d.ground_time_sec !== undefined) {
+    document.getElementById("ground").textContent = `${d.ground_time_sec.toFixed(1)}s`;
+  }
+
+  if (d.keypoints) {
+    const txt = `${d.label_name || "TRACKING"} (FALL: ${Math.round((d.fall_prob||0)*100)}%)`;
+    drawSkeleton(d.keypoints, txt);
+  }
+
+  // 跌倒事件觸發 (5秒防重複發送警報保護)
+  if (d.label_name === "FALL" && (d.fall_prob || 0) > 0.6) {
+    const now = Date.now();
+    if (now - lastFallAlarmTimestamp >= 5000) {
+      lastFallAlarmTimestamp = now;
+      onFallDetected(d);
+    }
+  }
+}
+
+function onFallDetected(d) {
+  playAlarmSound();
+  addEventItem(`🚨 偵測到跌倒 (FALL, 置信度: ${Math.round((d.fall_prob||0)*100)}%)`, "high");
+
+  const msg = "您好！剛才偵測到您疑似跌倒，請問您現在還好嗎？如果您平安無事，請回答『我沒事』；若需要協助，請回答『我需要幫忙』。";
+  addChat("ai", msg);
+  showQuickReplies();
+
+  speak(msg, () => {
+    startListening(30);
+    startNoResponseTimer(30);
+  });
+}
+
+// ==========================================
+// 線上體驗模式：骨架模擬 (Fall vs Normal)
+// ==========================================
+const SKELETON_NORMAL = [
+  [320, 110, 0.9], // 0: nose
+  [315, 105, 0.9], [325, 105, 0.9], // 1,2: eyes
+  [308, 110, 0.9], [332, 110, 0.9], // 3,4: ears
+  [280, 150, 0.9], [360, 150, 0.9], // 5,6: shoulders
+  [265, 210, 0.9], [375, 210, 0.9], // 7,8: elbows
+  [255, 260, 0.9], [385, 260, 0.9], // 9,10: wrists
+  [295, 270, 0.9], [345, 270, 0.9], // 11,12: hips
+  [290, 360, 0.9], [350, 360, 0.9], // 13,14: knees
+  [285, 440, 0.9], [355, 440, 0.9]  // 15,16: ankles
+];
+
+const SKELETON_FALLING = [
+  [450, 380, 0.9], // 0: nose
+  [455, 375, 0.9], [455, 385, 0.9], // 1,2: eyes
+  [445, 370, 0.9], [445, 390, 0.9], // 3,4: ears
+  [390, 370, 0.9], [400, 395, 0.9], // 5,6: shoulders
+  [340, 360, 0.9], [350, 410, 0.9], // 7,8: elbows
+  [300, 350, 0.9], [310, 420, 0.9], // 9,10: wrists
+  [270, 375, 0.9], [280, 400, 0.9], // 11,12: hips
+  [200, 370, 0.9], [210, 410, 0.9], // 13,14: knees
+  [140, 365, 0.9], [150, 415, 0.9]  // 15,16: ankles
+];
+
+document.getElementById("demoFallBtn").onclick = () => {
+  stopSource();
+  addChat("ai", "💥 啟動【模擬跌倒情境】：人體迅速傾倒倒地，即時評估中...");
+
+  let step = 0;
+  const maxSteps = 15;
+  if (demoAnimTimer) clearInterval(demoAnimTimer);
+
+  demoAnimTimer = setInterval(() => {
+    step++;
+    const progress = Math.min(step / maxSteps, 1.0);
+    // 線性內插計算當前關節座標
+    const curKps = SKELETON_NORMAL.map((pt, idx) => {
+      const tgt = SKELETON_FALLING[idx];
+      const x = pt[0] + (tgt[0] - pt[0]) * progress;
+      const y = pt[1] + (tgt[1] - pt[1]) * progress;
+      return [x, y, 0.95];
+    });
+
+    const fallProb = 0.15 + 0.83 * progress;
+    handleInference({
+      label_name: progress > 0.6 ? "FALL" : "ADL",
+      adl_prob: 1.0 - fallProb,
+      fall_prob: fallProb,
+      risk: progress > 0.6 ? "HIGH" : "LOW",
+      ground_time_sec: progress > 0.6 ? (step - 9) * 0.3 : 0.0,
+      keypoints: curKps
+    });
+
+    if (step >= maxSteps) {
+      clearInterval(demoAnimTimer);
+      // 維持倒地狀態持續計時
+      let groundCount = 2.0;
+      demoAnimTimer = setInterval(() => {
+        groundCount += 0.5;
+        document.getElementById("ground").textContent = `${groundCount.toFixed(1)}s`;
+      }, 500);
+    }
+  }, 70);
+};
+
+document.getElementById("demoNormalBtn").onclick = () => {
+  stopSource();
+  addChat("ai", "🚶 啟動【模擬正常活動】：受測者站立行走，步態平穩。");
+
+  handleInference({
+    label_name: "ADL",
+    adl_prob: 0.98,
+    fall_prob: 0.02,
+    risk: "LOW",
+    ground_time_sec: 0.0,
+    keypoints: SKELETON_NORMAL
+  });
+  addEventItem("🚶 正常活動 (ADL, 置信度: 98%)", "low");
+};
+
+// ==========================================
+// 事件紀錄與模擬通知渲染
+// ==========================================
+function addEventItem(text, type = "low") {
+  const container = document.getElementById("eventLog");
+  const empty = container.querySelector(".emptyState");
+  if (empty) empty.remove();
+
+  const item = document.createElement("div");
+  item.className = `logItem ${type}`;
+  const timeStr = new Date().toLocaleTimeString("zh-TW");
+  item.innerHTML = `<div class="logItemTime">${timeStr}</div><div>${text}</div>`;
+  // 最新資訊顯示在最上面
+  container.insertBefore(item, container.firstChild);
+
+  const countEl = document.getElementById("eventCount");
+  const cur = parseInt(countEl.textContent) || 0;
+  countEl.textContent = `${cur + 1} 筆`;
+}
+
+function addNotificationItem(text) {
+  const container = document.getElementById("notifyLog");
+  const empty = container.querySelector(".emptyState");
+  if (empty) empty.remove();
+
+  const item = document.createElement("div");
+  item.className = "logItem notify";
+  const timeStr = new Date().toLocaleTimeString("zh-TW");
+  item.innerHTML = `<div class="logItemTime">${timeStr}</div><div>${text}</div>`;
+  container.insertBefore(item, container.firstChild);
+
+  const countEl = document.getElementById("notifyCount");
+  const cur = parseInt(countEl.textContent) || 0;
+  countEl.textContent = `${cur + 1} 則`;
+}
+
+async function refreshEvents() {
+  if (isDemoMode) return;
+  try {
+    const r = await fetch(`${backendBaseUrl}/api/events?limit=30`);
+    const events = await r.json();
+    const container = document.getElementById("eventLog");
+    container.innerHTML = "";
+    if (events.length === 0) {
+      container.innerHTML = '<div class="emptyState">尚無事件紀錄</div>';
+      document.getElementById("eventCount").textContent = "0 筆";
+      return;
+    }
+    document.getElementById("eventCount").textContent = `${events.length} 筆`;
+    events.forEach(e => {
+      const item = document.createElement("div");
+      const riskClass = e.risk === "HIGH" ? "high" : e.risk === "MED" ? "med" : "low";
+      item.className = `logItem ${riskClass}`;
+      item.innerHTML = `<div class="logItemTime">${e.timestamp}</div><div>[${e.event_type}] ${e.message}</div>`;
+      container.appendChild(item);
+    });
+  } catch (e) {}
+}
+
+async function refreshNotifications() {
+  if (isDemoMode) return;
+  try {
+    const r = await fetch(`${backendBaseUrl}/api/notifications?limit=30`);
+    const notifs = await r.json();
+    const container = document.getElementById("notifyLog");
+    container.innerHTML = "";
+    if (notifs.length === 0) {
+      container.innerHTML = '<div class="emptyState">尚無模擬通報發出</div>';
+      document.getElementById("notifyCount").textContent = "0 則";
+      return;
+    }
+    document.getElementById("notifyCount").textContent = `${notifs.length} 則`;
+    notifs.forEach(n => {
+      const item = document.createElement("div");
+      item.className = "logItem notify";
+      item.innerHTML = `<div class="logItemTime">${n.timestamp}</div><div>${n.message}</div>`;
+      container.appendChild(item);
+    });
+  } catch (e) {}
+}
+
+// ==========================================
+// AI Agent 守護對話 & 語音對話系統
+// ==========================================
+function addChat(role, text) {
+  const box = document.getElementById("chatLog");
+  const m = document.createElement("div");
+  m.className = `msg ${role}`;
+  const s = document.createElement("span");
+  s.textContent = text;
+  m.appendChild(s);
+  box.appendChild(m);
+  box.scrollTop = box.scrollHeight;
+}
+
+function showQuickReplies() {
+  const qr = document.getElementById("quickReplies");
+  if (qr) qr.style.display = "flex";
+}
+
+function hideQuickReplies() {
+  const qr = document.getElementById("quickReplies");
+  if (qr) qr.style.display = "none";
+}
+
+document.getElementById("replySafeBtn").onclick = () => sendEmergencyResponse("ok");
+document.getElementById("replyHelpBtn").onclick = () => sendEmergencyResponse("need_help");
+
+async function sendEmergencyResponse(status) {
+  hideQuickReplies();
+  stopListening();
+  clearTimeout(noResponseTimer);
+
+  if (isDemoMode) {
+    if (status === "ok") {
+      addChat("user", "🟢 我沒事");
+      const reply = "已收到您的回覆，很高興得知您平安無事。系統已解除警戒並恢復常態監控。";
+      addChat("ai", reply);
+      speak(reply);
+      document.getElementById("risk").textContent = "LOW";
+      document.getElementById("risk").style.color = "#059669";
+      addEventItem("🟢 使用者確認平安，警戒已解除", "low");
+    } else {
+      addChat("user", "🚨 我需要幫忙");
+      const reply = "請保持冷靜！我已立即為您啟動緊急通報程序，正在通知緊急聯絡人與救護人員！";
+      addChat("ai", reply);
+      playAlarmSound();
+      speak(reply);
+      addNotificationItem("🚨 [緊急呼救] 使用者按下需要協助，已發送警報簡訊與推播給緊急聯絡人！");
+    }
+    return;
+  }
+
+  // 後端模式
+  try {
+    const r = await fetch(`${backendBaseUrl}/api/respond`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session_id: sessionId, status })
+    });
+    const d = await r.json();
+    addChat("ai", d.message);
+    if (status === "need_help") playAlarmSound();
+    speak(d.message);
+    refreshEvents();
+    refreshNotifications();
+  } catch (err) {
+    console.error("sendEmergencyResponse error:", err);
+  }
+}
+
+async function sendChat(text) {
+  text = (text || "").trim();
+  if (!text) return;
+
+  hideQuickReplies();
+  stopListening();
+  clearTimeout(noResponseTimer);
+
+  addChat("user", text);
+
+  if (isDemoMode) {
+    // 線上體驗模式下的本機輕量語意分析
+    const res = demoNLU(text);
+    addChat("ai", res.message);
+
+    if (res.intent === "HELP") {
+      playAlarmSound();
+      addNotificationItem(`🚨 [語音求援] 使用者：「${text}」，已發送緊急通報給聯絡人家屬！`);
+      speak(res.message);
+    } else if (res.intent === "ADL") {
+      speak(res.message);
+      document.getElementById("risk").textContent = "LOW";
+      document.getElementById("risk").style.color = "#059669";
+    } else {
+      // 需要補充具體情況引導
+      showQuickReplies();
+      speak(res.message, () => {
+        startListening(30);
+        startNoResponseTimer(30);
+      });
+    }
+    return;
+  }
+
+  // 後端模式
+  try {
+    const r = await fetch(`${backendBaseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session_id: sessionId, text })
+    });
+    const d = await r.json();
+    addChat("ai", d.message);
+
+    const isEmergency = d.intent === "HELP" || (d.notifications && d.notifications.length > 0);
+    const shouldListen = d.listen === true || d.intent === "INFO" || (d.message && d.message.includes("具體情況"));
+
+    if (isEmergency) {
+      playAlarmSound();
+      speak(d.message);
+    } else if (shouldListen) {
+      showQuickReplies();
+      speak(d.message, () => {
+        startListening(30);
+        startNoResponseTimer(30);
+      });
+    } else {
+      speak(d.message);
+    }
+
+    refreshEvents();
+    refreshNotifications();
+  } catch (err) {
+    addChat("ai", "⚠️ 後端通訊錯誤，請檢查伺服器狀態。");
+  }
+}
+
+function demoNLU(text) {
+  const safeWords = ["沒事", "不用", "很好", "站起來了", "平安", "還好", "撿筆", "撿東西", "自己起來", "不需要"];
+  const helpWords = ["救我", "幫我", "起不來", "站不起來", "骨折", "扭到", "好痛", "流血", "叫救護車", "需要幫助", "需要協助", "痛死了"];
+
+  for (const w of helpWords) {
+    if (text.includes(w)) {
+      return {
+        intent: "HELP",
+        message: "請保持冷靜！我有聽到您需要協助，已立即為您啟動緊急通報程序，正在通知緊急聯絡人與救護人員！"
+      };
+    }
+  }
+
+  for (const w of safeWords) {
+    if (text.includes(w)) {
+      return {
+        intent: "ADL",
+        message: "已收到您的回覆，很高興得知您平安無事。系統已解除警戒並恢復常態監控。"
+      };
+    }
+  }
+
+  return {
+    intent: "INFO",
+    message: "您好！我有聽到您的回覆。如果您剛才疑似跌倒或身體不適，可直接告訴我您的具體情況（例如「在地上撿筆沒事」、「腳扭到站不起來請幫我」），我會立即為您判斷並提供協助。"
+  };
+}
+
+document.getElementById("sendBtn").onclick = () => {
+  const inp = document.getElementById("chatInput");
+  sendChat(inp.value);
+  inp.value = "";
+};
+
+document.getElementById("chatInput").onkeydown = e => {
+  if (e.key === "Enter") {
+    document.getElementById("sendBtn").click();
+  }
+};
+
+// ==========================================
+// 語音合成 (TTS)
+// ==========================================
+let isSpeaking = false;
+
+function speak(text, onEnd) {
+  if (!document.getElementById("ttsToggle").checked) {
+    if (onEnd) onEnd();
+    return;
+  }
+  if (!window.speechSynthesis) {
+    if (onEnd) onEnd();
+    return;
+  }
+
+  window.speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = "zh-TW";
+  u.rate = 1.05;
+
+  isSpeaking = true;
+  stopListening();
+
+  u.onend = () => {
+    isSpeaking = false;
+    // 預留 800ms 靜音緩衝，確保喇叭餘音散去，避免麥克風收到 AI 自己的聲音
+    setTimeout(() => {
+      if (onEnd) onEnd();
+    }, 800);
+  };
+
+  u.onerror = () => {
+    isSpeaking = false;
+    if (onEnd) onEnd();
+  };
+
+  window.speechSynthesis.speak(u);
+}
+
+// ==========================================
+// 語音辨識 (STT / Web Speech API)
+// ==========================================
+let recognition = null;
+let isListening = false;
+let listenTimer = null;
+
+function setupRecognition() {
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRec) {
+    console.warn("Browser does not support SpeechRecognition");
+    return null;
+  }
+  const r = new SpeechRec();
+  r.lang = "zh-TW";
+  r.continuous = true;
+  r.interimResults = true;
+
+  r.onresult = e => {
+    if (isSpeaking) return;
+    let finalStr = "";
+    for (let i = e.resultIndex; i < e.results.length; ++i) {
+      if (e.results[i].isFinal) {
+        finalStr += e.results[i][0].transcript;
+      }
+    }
+    finalStr = finalStr.trim();
+    if (finalStr) {
+      console.log("STT recognized:", finalStr);
+      sendChat(finalStr);
+    }
+  };
+
+  r.onerror = err => {
+    if (err.error !== "no-speech") console.warn("STT error:", err);
+  };
+
+  r.onend = () => {
+    if (isListening && !isSpeaking) {
+      try { r.start(); } catch (e) {}
+    }
+  };
+
+  return r;
+}
+
+function startListening(timeoutSec = 30) {
+  if (isSpeaking) return;
+  if (!recognition) recognition = setupRecognition();
+  if (!recognition) return;
+
+  try {
+    recognition.start();
+  } catch (e) {}
+
+  isListening = true;
+  const micBtn = document.getElementById("micBtn");
+  micBtn.classList.add("listening");
+  micBtn.textContent = `🔴 聆聽中 (${timeoutSec}s)`;
+
+  if (listenTimer) clearInterval(listenTimer);
+  let remain = timeoutSec;
+  listenTimer = setInterval(() => {
+    remain--;
+    if (remain <= 0 || !isListening) {
+      stopListening();
+    } else {
+      micBtn.textContent = `🔴 聆聽中 (${remain}s)`;
+    }
+  }, 1000);
+}
+
+function stopListening() {
+  isListening = false;
+  if (listenTimer) {
+    clearInterval(listenTimer);
+    listenTimer = null;
+  }
+  if (recognition) {
+    try { recognition.stop(); } catch (e) {}
+  }
+  const micBtn = document.getElementById("micBtn");
+  if (micBtn) {
+    micBtn.classList.remove("listening");
+    micBtn.textContent = "🎤 語音";
+  }
+}
+
+document.getElementById("micBtn").onclick = () => {
+  if (isListening) {
+    stopListening();
+  } else {
+    startListening(30);
+  }
+};
+
+// ==========================================
+// 30 秒無回應自動通報計時器
+// ==========================================
+function startNoResponseTimer(seconds = 30) {
+  clearTimeout(noResponseTimer);
+  noResponseTimer = setTimeout(async () => {
+    hideQuickReplies();
+    stopListening();
+    const alertMsg = "⚠️ 超過30秒未收到您的回應，疑似失去意識或無法行動！系統已自動升級為最高緊急狀態，已發出警報並通知緊急聯絡人與醫護中心！";
+    addChat("ai", alertMsg);
+    playAlarmSound();
+    speak(alertMsg);
+
+    if (isDemoMode) {
+      addNotificationItem("🚨 [緊急升級] 跌倒超過 30 秒無回應，已自動撥打 119 並通報緊急聯絡人！");
+      document.getElementById("risk").textContent = "HIGH";
+      document.getElementById("risk").style.color = "#dc2626";
+    } else {
+      try {
+        await fetch(`${backendBaseUrl}/api/timeout-escalate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ session_id: sessionId })
+        });
+        refreshEvents();
+        refreshNotifications();
+      } catch (e) {}
+    }
+  }, seconds * 1000);
+}
