@@ -190,10 +190,12 @@ document.getElementById("connectBackendBtn").onclick = async () => {
 
   // 1. 檢測瀏覽器 Mixed Content (混合內容安全限制)
   if (location.protocol === "https:" && backendBaseUrl.startsWith("http://")) {
-    const mixedMsg = `⚠️ 瀏覽器安全限制 (Mixed Content 混合內容封鎖)：\n\n您目前正在 HTTPS 安全連線 (GitHub Pages) 瀏覽，現代瀏覽器（Chrome/Edge/Firefox）會主動封鎖連線至非安全的本機 http:// 網址 (${backendBaseUrl})。\n\n✅ 建議解決方式（二選一）：\n1. 【最推薦】直接在瀏覽器網址列開啟本機伺服器：\n   http://127.0.0.1:8000/\n   （同源原生執行，完全不受跨網域安全限制）\n2. 使用 ngrok 等工具為本機伺服器提供 https:// 轉發網址。`;
-    alert(mixedMsg);
-    badge.textContent = "Mixed Content 限制 (請開 127.0.0.1:8000)";
-    badge.style.background = "#b91c1c";
+    const mixedMsg = `⚠️ 瀏覽器安全限制 (Mixed Content 混合內容封鎖)：\n\n您目前正在 HTTPS 安全網址 (GitHub Pages) 瀏覽，現代瀏覽器會主動封鎖連線至非安全的本機 http:// 網址 (${backendBaseUrl})。\n\n👉 點選「確定」將直接為您在新分頁開啟本機完整版網址：\nhttp://127.0.0.1:8000/ (不受任何限制，即可直接使用 Webcam 與 AI 推論)！`;
+    if (confirm(mixedMsg)) {
+      window.open("http://127.0.0.1:8000/", "_blank");
+    }
+    badge.textContent = "請改開本機 http://127.0.0.1:8000";
+    badge.style.background = "#d97706";
     isDemoMode = true;
     return;
   }
