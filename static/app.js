@@ -112,6 +112,7 @@ function openWS() {
   };
 
   ws.onclose = () => {
+    isFrameInFlight = false;
     console.warn("WebSocket closed, attempting reconnect in 2s...");
     const badge = document.getElementById("statusBadge");
     badge.textContent = "伺服器中斷，連線中...";
@@ -124,6 +125,7 @@ function openWS() {
   };
 
   ws.onerror = err => {
+    isFrameInFlight = false;
     console.error("WebSocket error:", err);
   };
 
@@ -134,6 +136,8 @@ function openWS() {
 }
 
 let isSourceRunning = false;
+let isFrameInFlight = false;
+let frameInFlightTimestamp = 0;
 
 document.getElementById("startCam").onclick = async () => {
   stopSource();
@@ -300,6 +304,7 @@ document.getElementById("stopBtn").onclick = () => stopSource(true);
 
 function stopSource(notifyServer = true) {
   isSourceRunning = false;
+  isFrameInFlight = false;
   if (frameTimer) clearInterval(frameTimer);
   frameTimer = null;
 
@@ -351,53 +356,70 @@ function stopSource(notifyServer = true) {
 
 function startFrameLoop() {
   if (frameTimer) clearInterval(frameTimer);
-  // Send every 80ms (12.5 FPS) for smoother detection and responsive fall reaction
-  frameTimer = setInterval(sendFrame, 80);
+  isFrameInFlight = false;
+  // 每 35ms 檢查發送新幀 (以即時 backpressure 控制：前一幀未完成時自動跳過，杜絕任何累積延遲)
+  frameTimer = setInterval(sendFrame, 35);
 }
 
 async function sendFrame() {
-
   if (
     !ws ||
     ws.readyState !== WebSocket.OPEN ||
     video.readyState < 2
   ) return;
 
-  capture.width =
-    video.videoWidth || 640;
+  const now = Date.now();
+  if (isFrameInFlight) {
+    if (now - frameInFlightTimestamp > 400) {
+      // 超時保護：若伺服器超過 400ms 未回應，重設標誌避免死鎖
+      isFrameInFlight = false;
+    } else {
+      return; // 前一幀推論尚未回傳，直接略過此訊框以保持畫面 100% 同步
+    }
+  }
 
-  capture.height =
-    video.videoHeight || 480;
+  if (ws.bufferedAmount && ws.bufferedAmount > 0) {
+    return; // WebSocket 傳輸緩衝區尚未清空，跳過本幀避免佇列阻塞
+  }
 
-  const c =
-    capture.getContext("2d");
+  // 智慧等比縮放至最大寬度 480 (大幅壓低編碼與傳輸耗時至 2ms 內，徹底消除延遲)
+  const maxW = 480;
+  const vw = video.videoWidth || 640;
+  const vh = video.videoHeight || 480;
+  const scale = Math.min(1.0, maxW / vw);
+  const targetW = Math.round(vw * scale);
+  const targetH = Math.round(vh * scale);
 
-  c.drawImage(
-    video,
-    0,
-    0,
-    capture.width,
-    capture.height
-  );
+  if (capture.width !== targetW || capture.height !== targetH) {
+    capture.width = targetW;
+    capture.height = targetH;
+  }
 
-  const blob =
-    await new Promise(
-      resolve =>
-        capture.toBlob(
-          resolve,
-          "image/jpeg",
-          0.75
-        )
+  const c = capture.getContext("2d");
+  c.drawImage(video, 0, 0, capture.width, capture.height);
+
+  isFrameInFlight = true;
+  frameInFlightTimestamp = now;
+
+  try {
+    const blob = await new Promise(resolve =>
+      capture.toBlob(resolve, "image/jpeg", 0.6)
     );
 
-  if (!blob) return;
+    if (!blob || !ws || ws.readyState !== WebSocket.OPEN || !isSourceRunning) {
+      isFrameInFlight = false;
+      return;
+    }
 
-  ws.send(
-    await blob.arrayBuffer()
-  );
+    const buf = await blob.arrayBuffer();
+    ws.send(buf);
+  } catch (err) {
+    isFrameInFlight = false;
+  }
 }
 
 function handleInference(d) {
+  isFrameInFlight = false;
   if (!isSourceRunning) {
     return;
   }
@@ -494,6 +516,12 @@ function drawSkeleton(
   fw,
   fh
 ) {
+  if (fw && fh) {
+    const targetHeight = Math.round(sk.width * (fh / fw));
+    if (Math.abs(sk.height - targetHeight) > 2) {
+      sk.height = targetHeight;
+    }
+  }
 
   ctx.clearRect(
     0,

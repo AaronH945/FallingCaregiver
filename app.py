@@ -252,7 +252,13 @@ async def infer_ws(
                 })
                 continue
 
-            pose = pose_engine.infer(
+            h, w = frame.shape[:2]
+            if w > 480:
+                scale = 480.0 / w
+                frame = cv2.resize(frame, (480, int(h * scale)), interpolation=cv2.INTER_AREA)
+
+            pose = await asyncio.to_thread(
+                pose_engine.infer,
                 frame
             )
 
@@ -302,14 +308,15 @@ async def stream_video_to_ws(session_id: str, video_path: str):
                 break
 
             h, w = frame.shape[:2]
-            if w > 640:
-                scale = 640 / w
-                frame = cv2.resize(frame, (640, int(h * scale)))
+            if w > 480:
+                scale = 480.0 / w
+                frame = cv2.resize(frame, (480, int(h * scale)))
 
-            pose = pose_engine.infer(frame)
+            t_start = asyncio.get_event_loop().time()
+            pose = await asyncio.to_thread(pose_engine.infer, frame)
             analysis = sessions.add_pose(session_id, pose.keypoints)
 
-            _, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 70])
+            _, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 60])
             frame_b64 = "data:image/jpeg;base64," + base64.b64encode(buf).decode("utf-8")
 
             await ws.send_json({
@@ -322,7 +329,9 @@ async def stream_video_to_ws(session_id: str, video_path: str):
                 **analysis,
             })
 
-            await asyncio.sleep(frame_delay)
+            cost = asyncio.get_event_loop().time() - t_start
+            sleep_time = max(0.001, frame_delay - cost)
+            await asyncio.sleep(sleep_time)
 
         await ws.send_json({
             "video_finished": True,

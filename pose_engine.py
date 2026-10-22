@@ -104,6 +104,9 @@ class MMPoseEngine:
 
         print(f"[MMPoseEngine] Initializing RTMDet person detector ({det_model}) on {self.device}...")
         self.detector = DetInferencer(model=det_model, device=self.device, show_progress=False)
+        self.last_box = None
+        self.frames_since_det = 0
+        self.det_interval = 8  # Re-detect every 8 frames to re-verify box, or immediately if lost
         print(f"[MMPoseEngine] MMPose ({cfg.stem}) + RTMDet successfully initialized and ready.")
 
     def infer(self, frame_bgr: np.ndarray) -> PoseResult:
@@ -112,41 +115,75 @@ class MMPoseEngine:
 
         h, w = frame_bgr.shape[:2]
 
-        # 1. Person Detection with RTMDet
-        init_default_scope("mmdet")
-        pred = self.detector(frame_bgr, return_vis=False)["predictions"][0]
+        # 1. Determine bounding box (use tracking box when person is consistently visible)
+        need_detection = (
+            self.last_box is None
+            or self.frames_since_det >= self.det_interval
+        )
 
-        boxes = np.asarray(pred["bboxes"], dtype=np.float32).reshape(-1, 4)
-        scores = np.asarray(pred["scores"], dtype=np.float32)
-        labels = np.asarray(pred["labels"])
+        if need_detection:
+            init_default_scope("mmdet")
+            pred = self.detector(frame_bgr, return_vis=False)["predictions"][0]
 
-        # Label 0 is 'person' in COCO
-        keep = (labels == 0) & (scores >= self.det_threshold) & np.isfinite(boxes).all(axis=1)
-        boxes, scores = boxes[keep], scores[keep]
+            boxes = np.asarray(pred["bboxes"], dtype=np.float32).reshape(-1, 4)
+            scores = np.asarray(pred["scores"], dtype=np.float32)
+            labels = np.asarray(pred["labels"])
 
-        if not len(boxes):
-            return _empty_result()
+            # Label 0 is 'person' in COCO
+            keep = (labels == 0) & (scores >= self.det_threshold) & np.isfinite(boxes).all(axis=1)
+            boxes, scores = boxes[keep], scores[keep]
 
-        # Primary person selection by box area & score (matching extract_skeletons_mmpose.ipynb)
-        area = np.maximum(boxes[:, 2] - boxes[:, 0], 0) * np.maximum(boxes[:, 3] - boxes[:, 1], 0)
-        rank = 0.7 * area / max(float(area.max()), 1.0) + 0.3 * scores
-        i = int(rank.argmax())
-        chosen_box = boxes[i:i+1]
+            if not len(boxes):
+                self.last_box = None
+                self.frames_since_det = 0
+                return _empty_result()
 
-        # 2. Top-down Keypoint Estimation with HRNet-W48
+            # Primary person selection by box area & score
+            area = np.maximum(boxes[:, 2] - boxes[:, 0], 0) * np.maximum(boxes[:, 3] - boxes[:, 1], 0)
+            rank = 0.7 * area / max(float(area.max()), 1.0) + 0.3 * scores
+            i = int(rank.argmax())
+            chosen_box = boxes[i:i+1]
+            self.last_box = chosen_box
+            self.frames_since_det = 0
+        else:
+            chosen_box = self.last_box
+            self.frames_since_det += 1
+
+        # 2. Top-down Keypoint Estimation with RTMPose-s (ultra-fast ~14ms)
         init_default_scope("mmpose")
         samples = inference_topdown(self.pose_model, frame_bgr, bboxes=chosen_box, bbox_format="xyxy")
         if not samples or len(samples) == 0:
+            self.last_box = None
             return _empty_result()
 
         instances = samples[0].pred_instances.cpu().numpy()
         if not hasattr(instances, "keypoints") or len(instances.keypoints) == 0:
+            self.last_box = None
             return _empty_result()
 
         xy = np.asarray(instances.keypoints[0], dtype=np.float32).reshape(17, 2)
         confidence = np.asarray(instances.keypoint_scores[0], dtype=np.float32).reshape(17)
 
         valid = np.isfinite(xy).all(axis=1) & np.isfinite(confidence) & (confidence >= self.kpt_threshold)
+        valid_count = int(valid.sum())
+
+        if valid_count < 4:
+            # Person occluded or out of frame, force detector next frame
+            self.last_box = None
+            return _empty_result()
+
+        # Update smooth tracking box for subsequent frames (padding 25%)
+        valid_xy = xy[valid]
+        min_x, min_y = np.maximum(valid_xy.min(axis=0), 0)
+        max_x, max_y = np.minimum(valid_xy.max(axis=0), [w, h])
+        bw, bh = max(max_x - min_x, 10), max(max_y - min_y, 10)
+        pad_x, pad_y = bw * 0.25, bh * 0.25
+        self.last_box = np.array([[
+            max(0.0, min_x - pad_x),
+            max(0.0, min_y - pad_y),
+            min(float(w), max_x + pad_x),
+            min(float(h), max_y + pad_y)
+        ]], dtype=np.float32)
 
         norm = np.zeros((17, 3), dtype=np.float32)
         norm[valid, 0] = np.clip(xy[valid, 0] / max(w, 1), 0.0, 1.0)
