@@ -40,15 +40,15 @@
     <div class="btnGroup">
       <button id="startCam">📷 使用 Webcam</button>
 
-      <label class="fileBtn">
+      <button id="uploadBtn" type="button" class="fileBtn">
         🎞️ 上傳影片
-        <input
-          id="videoFile"
-          type="file"
-          accept="video/*"
-          hidden
-        />
-      </label>
+      </button>
+      <input
+        id="videoFile"
+        type="file"
+        accept="video/*,.mp4,.avi,.mkv,.mov,.wmv,.flv,.webm"
+        style="display:none;"
+      />
 
       <button id="stopBtn" style="background:#475569;">
         ⏹ 停止
@@ -203,6 +203,6 @@
   </section>
 </main>
 
-<script src="./app.js?v=20261021_pages"></script>
+<script src="./app.js?v=20261022_uploadfix"></script>
 </body>
 </html>

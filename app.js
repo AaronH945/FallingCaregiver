@@ -223,15 +223,142 @@ document.getElementById("startCam").onclick = async () => {
   }
 };
 
+const uploadBtn = document.getElementById("uploadBtn");
+const videoFile = document.getElementById("videoFile");
+
+if (uploadBtn && videoFile) {
+  uploadBtn.onclick = () => {
+    videoFile.value = "";
+    videoFile.click();
+  };
+}
+
+if (videoFile) {
+  videoFile.onchange = async e => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if (!f) return;
+
+    stopSource(false);
+
+    if (isDemoMode) {
+      handleDemoVideoUpload(f);
+    } else {
+      uploadAndProcessVideo(f);
+    }
+  };
+}
+
+function handleDemoVideoUpload(f) {
+  const ext = f.name.split('.').pop().toLowerCase();
+  const sizeMB = (f.size / (1024 * 1024)).toFixed(1);
+
+  if (['mp4', 'webm', 'ogg'].includes(ext)) {
+    try {
+      document.getElementById("rgbImg").style.display = "none";
+      document.getElementById("rgbVideo").style.display = "block";
+      video.srcObject = null;
+      video.src = URL.createObjectURL(f);
+      video.loop = false;
+      video.muted = true;
+      video.playsInline = true;
+      video.play();
+
+      document.getElementById("statusBadge").textContent = `影片播放中 (${f.name})`;
+      document.getElementById("statusBadge").style.background = "#15803d";
+      addChat("ai", `🎞️ 已載入視訊「${f.name}」（${sizeMB} MB）。您可搭配點選「💥 模擬跌倒情境」體驗即時 AI 判斷與守護對話。`);
+    } catch (err) {
+      alert("瀏覽器播放失敗：" + err.message);
+    }
+  } else {
+    addChat("ai", `💡 提示：偵測到「${f.name}」（${ext.toUpperCase()} 格式）。瀏覽器原生不支援直接播放此編碼格式。若要進行 OpenCV 即時骨架推論，請點選上方「⚙️ 連接後端伺服器」連線至本地 http://127.0.0.1:8000 即可直接解碼串流分析！`);
+  }
+}
+
+function uploadAndProcessVideo(f) {
+  const badge = document.getElementById("statusBadge");
+  const sizeMB = (f.size / (1024 * 1024)).toFixed(1);
+  badge.textContent = `準備上傳 (${sizeMB} MB)...`;
+  badge.style.background = "#d97706";
+
+  addChat("ai", `🎞️ 已選擇影片「${f.name}」（${sizeMB} MB）。正在上傳至後端伺服器由 OpenCV 進行串流解碼與即時骨架推論...`);
+
+  document.getElementById("rgbVideo").style.display = "none";
+  const rgbImg = document.getElementById("rgbImg");
+  rgbImg.style.display = "block";
+  rgbImg.removeAttribute("src");
+
+  const formData = new FormData();
+  formData.append("file", f);
+
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", `${backendBaseUrl}/api/video/${sessionId}`);
+
+  xhr.upload.onprogress = e => {
+    if (e.lengthComputable) {
+      const pct = Math.round((e.loaded / e.total) * 100);
+      badge.textContent = `上傳影片中 ${pct}% (${sizeMB} MB)`;
+    }
+  };
+
+  xhr.onload = () => {
+    if (xhr.status >= 200 && xhr.status < 300) {
+      try {
+        const data = JSON.parse(xhr.responseText);
+        if (data.status === "started") {
+          badge.textContent = `影片串流分析中 (${f.name})`;
+          badge.style.background = "#15803d";
+          addChat("ai", `✅ 影片「${f.name}」已開始串流，即時分析人體骨架與跌倒風險。`);
+        } else {
+          badge.textContent = "影片處理失敗";
+          badge.style.background = "#b91c1c";
+          addChat("ai", `⚠️ 伺服器回傳：${data.error || '啟動失敗'}`);
+        }
+      } catch (err) {
+        console.error("JSON parse error:", err);
+      }
+    } else {
+      badge.textContent = "上傳失敗";
+      badge.style.background = "#b91c1c";
+      addChat("ai", `⚠️ 上傳失敗 (HTTP ${xhr.status})，請確認後端伺服器狀態。`);
+    }
+  };
+
+  xhr.onerror = () => {
+    badge.textContent = "連線失敗";
+    badge.style.background = "#b91c1c";
+    addChat("ai", `⚠️ 無法連接至 ${backendBaseUrl}，請確認伺服器正在運行。`);
+  };
+
+  xhr.send(formData);
+}
+
 document.getElementById("stopBtn").onclick = () => {
-  stopSource();
+  stopSource(true);
   addChat("ai", "⏹ 已停止監控串流。");
 };
 
-function stopSource() {
+function stopSource(notifyServer = true) {
   if (demoAnimTimer) {
     clearInterval(demoAnimTimer);
     demoAnimTimer = null;
+  }
+  if (stream) {
+    stream.getTracks().forEach(t => t.stop());
+    stream = null;
+  }
+  if (frameTimer) {
+    clearInterval(frameTimer);
+    frameTimer = null;
+  }
+  video.pause();
+  video.srcObject = null;
+  video.removeAttribute("src");
+  video.style.display = "block";
+  document.getElementById("rgbImg").style.display = "none";
+
+  if (notifyServer && !isDemoMode && sessionId) {
+    fetch(`${backendBaseUrl}/api/stop-video/${sessionId}`, { method: 'POST' }).catch(() => {});
   }
   if (stream) {
     stream.getTracks().forEach(t => t.stop());
