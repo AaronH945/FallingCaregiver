@@ -109,11 +109,6 @@ document.getElementById("connectBackendBtn").onclick = async () => {
   const inputUrl = document.getElementById("backendUrlInput").value.trim().replace(/\/+$/, "");
   if (!inputUrl) return alert("請輸入後端網址");
 
-  if (location.protocol === "https:" && inputUrl.startsWith("http://")) {
-    alert(`⚠️ 瀏覽器 Mixed Content 安全性限制：\n\n您目前在 HTTPS 網頁 (https://aaronh945.github.io)，瀏覽器基於安全性策略會自動阻擋網頁連線至不安全的 HTTP (${inputUrl})。\n\n✅ 建議做法：\n1. 最順暢做法：請直接在瀏覽器網址列開啟本地網址：\n   👉 http://127.0.0.1:8000/\n   即可直接進行本地推論與影片串流！\n2. 若一定要從 GitHub Pages 遠端連線，請使用 ngrok (ngrok http 8000) 取得 HTTPS 轉發網址填入。`);
-    return;
-  }
-
   backendBaseUrl = inputUrl;
   const badge = document.getElementById("statusBadge");
   badge.textContent = "連線中...";
@@ -133,7 +128,7 @@ document.getElementById("connectBackendBtn").onclick = async () => {
     addChat("ai", `✅ 已成功連線至自訂後端伺服器 (${backendBaseUrl})！即時監控推論已就緒。`);
     document.getElementById("backendConfigBar").style.display = "none";
   } catch (err) {
-    alert(`無法連線至 ${backendBaseUrl}。\n請確認該網址已啟動 FastAPI 服務且允許跨域 (CORS)。`);
+    alert(`無法連線至 ${backendBaseUrl}。\n\n請確認：\n1. 本機後端是否已執行（python app.py 或 start_server.bat）\n2. 伺服器是否正常監聽中。\n\n💡 提示：若瀏覽器安全性策略限制跨網域請求，最推薦直接在網址列開啟本地端：http://127.0.0.1:8000/`);
     badge.textContent = "連線失敗 (維持體驗模式)";
     badge.style.background = "#b91c1c";
     isDemoMode = true;
