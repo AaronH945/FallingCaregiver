@@ -147,76 +147,90 @@ document.getElementById("startCam").onclick = async () => {
   }
 };
 
-document.getElementById("videoFile").onchange = async e => {
-  stopSource();
-  const f = e.target.files[0];
-  if (!f) return;
+const uploadBtn = document.getElementById("uploadBtn");
+const videoFile = document.getElementById("videoFile");
 
-  const ext = f.name.split('.').pop().toLowerCase();
-  // Browser cannot play AVI/MKV/WMV natively in HTML5 <video>.
-  // Use backend OpenCV processing which decodes ANY video format natively!
-  if (['avi', 'wmv', 'mkv', 'flv'].includes(ext)) {
+if (uploadBtn && videoFile) {
+  uploadBtn.onclick = () => {
+    videoFile.value = "";
+    videoFile.click();
+  };
+}
+
+if (videoFile) {
+  videoFile.onchange = async e => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if (!f) return;
+
+    // 停止先前的相機或計時器，但不向伺服器發送非同步 stop-video (避免競爭取消即將啟動的任務)
+    stopSource(false);
+
     uploadAndProcessVideo(f);
-    return;
-  }
+  };
+}
 
+function uploadAndProcessVideo(f) {
   const badge = document.getElementById("statusBadge");
-  try {
-    document.getElementById("rgbImg").style.display = "none";
-    document.getElementById("rgbVideo").style.display = "block";
-    video.srcObject = null;
-    video.src = URL.createObjectURL(f);
-    video.loop = false;
-    video.muted = true;
-    video.playsInline = true;
-
-    await video.play();
-    badge.textContent = `影片播放中 (${f.name})`;
-    badge.style.background = "#15803d";
-    addChat("ai", `🎞️ 已載入影片「${f.name}」，開始即時推論分析。`);
-    startFrameLoop();
-  } catch (err) {
-    console.warn("Browser native video play failed, falling back to backend video processing:", err);
-    uploadAndProcessVideo(f);
-  }
-};
-
-async function uploadAndProcessVideo(f) {
-  const badge = document.getElementById("statusBadge");
-  badge.textContent = `上傳影片中 (${f.name})...`;
+  const sizeMB = (f.size / (1024 * 1024)).toFixed(1);
+  badge.textContent = `準備上傳 (${sizeMB} MB)...`;
   badge.style.background = "#d97706";
-  addChat("ai", `🎞️ 偵測到「${f.name}」（${f.name.split('.').pop().toUpperCase()} 格式）。瀏覽器不支援此視訊格式，已自動轉由後端 OpenCV 解碼並即時串流分析。`);
+
+  addChat("ai", `🎞️ 已選擇影片「${f.name}」（${sizeMB} MB）。正在上傳至後端由 OpenCV 進行串流解碼與即時骨架推論...`);
 
   document.getElementById("rgbVideo").style.display = "none";
   const rgbImg = document.getElementById("rgbImg");
   rgbImg.style.display = "block";
+  rgbImg.removeAttribute("src");
 
   const formData = new FormData();
   formData.append("file", f);
 
-  try {
-    const res = await fetch(`/api/video/${sessionId}`, {
-      method: "POST",
-      body: formData
-    });
-    const data = await res.json();
-    if (data.status === "started") {
-      badge.textContent = `影片串流分析中 (${f.name})`;
-      badge.style.background = "#15803d";
-    } else {
-      throw new Error(data.error || "伺服器處理失敗");
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", `/api/video/${sessionId}`);
+
+  xhr.upload.onprogress = e => {
+    if (e.lengthComputable) {
+      const pct = Math.round((e.loaded / e.total) * 100);
+      badge.textContent = `上傳影片中 ${pct}% (${sizeMB} MB)`;
     }
-  } catch (err) {
-    console.error("Upload video error:", err);
-    badge.textContent = "影片處理失敗";
+  };
+
+  xhr.onload = () => {
+    if (xhr.status >= 200 && xhr.status < 300) {
+      try {
+        const data = JSON.parse(xhr.responseText);
+        if (data.status === "started") {
+          badge.textContent = `影片串流分析中 (${f.name})`;
+          badge.style.background = "#15803d";
+          addChat("ai", `✅ 影片「${f.name}」已開始串流，即時分析人體骨架與跌倒風險。`);
+        } else {
+          badge.textContent = "影片處理失敗";
+          badge.style.background = "#b91c1c";
+          addChat("ai", `⚠️ 伺服器回傳：${data.error || '啟動失敗'}`);
+        }
+      } catch (err) {
+        console.error("JSON parse error:", err);
+      }
+    } else {
+      badge.textContent = "上傳失敗";
+      badge.style.background = "#b91c1c";
+      addChat("ai", `⚠️ 上傳失敗 (HTTP ${xhr.status})，請確認後端伺服器運行中。`);
+    }
+  };
+
+  xhr.onerror = () => {
+    badge.textContent = "連線失敗";
     badge.style.background = "#b91c1c";
-    addChat("ai", `⚠️ 影片上傳或處理失敗：${err.message}`);
-  }
+    addChat("ai", "⚠️ 無法連接至後端伺服器，請確認 http://127.0.0.1:8000 正在運行。");
+  };
+
+  xhr.send(formData);
 }
 
-document.getElementById("stopBtn").onclick = stopSource;
+document.getElementById("stopBtn").onclick = () => stopSource(true);
 
-function stopSource() {
+function stopSource(notifyServer = true) {
   if (frameTimer) clearInterval(frameTimer);
   frameTimer = null;
 
@@ -227,12 +241,16 @@ function stopSource() {
 
   try {
     video.pause();
+    video.srcObject = null;
+    video.removeAttribute("src");
   } catch {}
 
-  fetch(`/api/stop-video/${sessionId}`, { method: 'POST' }).catch(() => {});
+  if (notifyServer && sessionId) {
+    fetch(`/api/stop-video/${sessionId}`, { method: 'POST' }).catch(() => {});
+  }
 
   const badge = document.getElementById("statusBadge");
-  if (badge) {
+  if (badge && notifyServer) {
     badge.textContent = `Session ${sessionId} (已停止)`;
     badge.style.background = "#4b5563";
   }
