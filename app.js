@@ -710,7 +710,7 @@ async function refreshEvents() {
     const events = await r.json();
     const container = document.getElementById("eventLog");
     container.innerHTML = "";
-    if (events.length === 0) {
+    if (!events || events.length === 0) {
       container.innerHTML = '<div class="emptyState">尚無事件紀錄</div>';
       document.getElementById("eventCount").textContent = "0 筆";
       return;
@@ -718,12 +718,34 @@ async function refreshEvents() {
     document.getElementById("eventCount").textContent = `${events.length} 筆`;
     events.forEach(e => {
       const item = document.createElement("div");
-      const riskClass = e.risk === "HIGH" ? "high" : e.risk === "MED" ? "med" : "low";
+      const riskClass = (e.risk === "HIGH" || e.category === "FALL") ? "high" : (e.risk === "MED" ? "med" : "low");
       item.className = `logItem ${riskClass}`;
-      item.innerHTML = `<div class="logItemTime">${e.timestamp}</div><div>[${e.event_type}] ${e.message}</div>`;
+
+      let timeStr = "";
+      if (e.created_at) {
+        try {
+          const d = new Date(e.created_at);
+          timeStr = isNaN(d.getTime()) ? e.created_at : d.toLocaleTimeString("zh-TW");
+        } catch {
+          timeStr = e.created_at;
+        }
+      } else if (e.timestamp) {
+        timeStr = e.timestamp;
+      } else {
+        timeStr = new Date().toLocaleTimeString("zh-TW");
+      }
+
+      const cat = e.category || e.event_type || "EVENT";
+      const icon = riskClass === "high" ? "🚨" : (riskClass === "med" ? "⚠️" : "🚶");
+      const probText = (e.probability !== undefined && e.probability !== null) ? ` (機率: ${(e.probability * 100).toFixed(1)}%)` : "";
+      const noteText = e.note || e.raw_label || e.message || (cat === "FALL" ? "偵測到疑似跌倒姿態" : "日常姿態活動");
+
+      item.innerHTML = `<div class="logItemTime">${timeStr}</div><div>${icon} <b>[${cat}]</b>${probText} - ${noteText}</div>`;
       container.appendChild(item);
     });
-  } catch (e) {}
+  } catch (err) {
+    console.error("refreshEvents error:", err);
+  }
 }
 
 async function refreshNotifications() {
@@ -733,19 +755,46 @@ async function refreshNotifications() {
     const notifs = await r.json();
     const container = document.getElementById("notifyLog");
     container.innerHTML = "";
-    if (notifs.length === 0) {
+    if (!notifs || notifs.length === 0) {
       container.innerHTML = '<div class="emptyState">尚無模擬通報發出</div>';
       document.getElementById("notifyCount").textContent = "0 則";
       return;
     }
     document.getElementById("notifyCount").textContent = `${notifs.length} 則`;
-    notifs.forEach(n => {
+    const sortedNotifs = [...notifs].reverse();
+    sortedNotifs.forEach(n => {
       const item = document.createElement("div");
       item.className = "logItem notify";
-      item.innerHTML = `<div class="logItemTime">${n.timestamp}</div><div>${n.message}</div>`;
+
+      let timeStr = "";
+      if (n.created_at) {
+        try {
+          const d = new Date(n.created_at);
+          timeStr = isNaN(d.getTime()) ? n.created_at : d.toLocaleTimeString("zh-TW");
+        } catch {
+          timeStr = n.created_at;
+        }
+      } else if (n.timestamp) {
+        timeStr = n.timestamp;
+      } else {
+        timeStr = new Date().toLocaleTimeString("zh-TW");
+      }
+
+      let icon = "📢";
+      if (n.type) {
+        if (n.type.includes("119")) icon = "🚑";
+        else if (n.type.includes("CALL") || n.type.includes("PHONE")) icon = "📞";
+        else if (n.type.includes("SMS")) icon = "📱";
+      }
+
+      const targetStr = n.target ? `<b>[${n.target}]</b> ` : "";
+      const msgStr = n.message || "";
+      item.innerHTML = `<div class="logItemTime">${timeStr}</div><div>${icon} ${targetStr}${msgStr}</div>`;
       container.appendChild(item);
     });
-  } catch (e) {}
+  } catch (err) {
+    console.error("refreshNotifications error:", err);
+  }
 }
 
 // ==========================================
