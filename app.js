@@ -801,6 +801,7 @@ async function refreshNotifications() {
 // AI Agent 守護對話 & 語音對話系統
 // ==========================================
 function addChat(role, text) {
+  if (!text) return;
   const box = document.getElementById("chatLog");
   const m = document.createElement("div");
   m.className = `msg ${role}`;
@@ -821,50 +822,30 @@ function hideQuickReplies() {
   if (qr) qr.style.display = "none";
 }
 
-document.getElementById("replySafeBtn").onclick = () => sendEmergencyResponse("ok");
-document.getElementById("replyHelpBtn").onclick = () => sendEmergencyResponse("need_help");
+const safeBtn = document.getElementById("replySafeBtn");
+if (safeBtn) {
+  safeBtn.onclick = () => {
+    hideQuickReplies();
+    stopListening();
+    sendChat("我沒事");
+  };
+}
+
+const helpBtn = document.getElementById("replyHelpBtn");
+if (helpBtn) {
+  helpBtn.onclick = () => {
+    hideQuickReplies();
+    stopListening();
+    sendChat("我需要幫忙");
+  };
+}
 
 async function sendEmergencyResponse(status) {
   hideQuickReplies();
   stopListening();
   clearTimeout(noResponseTimer);
-
-  if (isDemoMode) {
-    if (status === "ok") {
-      addChat("user", "🟢 我沒事");
-      const reply = "已收到您的回覆，很高興得知您平安無事。系統已解除警戒並恢復常態監控。";
-      addChat("ai", reply);
-      speak(reply);
-      document.getElementById("risk").textContent = "LOW";
-      document.getElementById("risk").style.color = "#059669";
-      addEventItem("🟢 使用者確認平安，警戒已解除", "low");
-    } else {
-      addChat("user", "🚨 我需要幫忙");
-      const reply = "請保持冷靜！我已立即為您啟動緊急通報程序，正在通知緊急聯絡人與救護人員！";
-      addChat("ai", reply);
-      playAlarmSound();
-      speak(reply);
-      addNotificationItem("🚨 [緊急呼救] 使用者按下需要協助，已發送警報簡訊與推播給緊急聯絡人！");
-    }
-    return;
-  }
-
-  // 後端模式
-  try {
-    const r = await fetch(`${backendBaseUrl}/api/respond`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ session_id: sessionId, status })
-    });
-    const d = await r.json();
-    addChat("ai", d.message);
-    if (status === "need_help") playAlarmSound();
-    speak(d.message);
-    refreshEvents();
-    refreshNotifications();
-  } catch (err) {
-    console.error("sendEmergencyResponse error:", err);
-  }
+  const text = (status === "ok" || status === "safe") ? "我沒事" : "我需要幫忙";
+  sendChat(text);
 }
 
 async function sendChat(text) {
@@ -880,7 +861,7 @@ async function sendChat(text) {
   if (isDemoMode) {
     // 線上體驗模式下的本機輕量語意分析
     const res = demoNLU(text);
-    addChat("ai", res.message);
+    if (res.message) addChat("ai", res.message);
 
     if (res.intent === "HELP") {
       playAlarmSound();
@@ -888,8 +869,12 @@ async function sendChat(text) {
       speak(res.message);
     } else if (res.intent === "ADL") {
       speak(res.message);
-      document.getElementById("risk").textContent = "LOW";
-      document.getElementById("risk").style.color = "#059669";
+      const riskEl = document.getElementById("risk");
+      if (riskEl) {
+        riskEl.textContent = "LOW";
+        riskEl.style.color = "#059669";
+      }
+      addEventItem("🟢 使用者確認平安，警戒已解除", "low");
     } else {
       // 需要補充具體情況引導
       showQuickReplies();
@@ -909,27 +894,40 @@ async function sendChat(text) {
       body: JSON.stringify({ session_id: sessionId, text })
     });
     const d = await r.json();
-    addChat("ai", d.message);
+    if (d.message) {
+      addChat("ai", d.message);
+    }
 
     const isEmergency = d.intent === "HELP" || (d.notifications && d.notifications.length > 0);
     const shouldListen = d.listen === true || d.intent === "INFO" || (d.message && d.message.includes("具體情況"));
 
+    if (d.intent === "SAFE" || d.intent === "ADL") {
+      const riskEl = document.getElementById("risk");
+      if (riskEl) {
+        riskEl.textContent = "LOW";
+        riskEl.style.color = "#059669";
+      }
+    }
+
     if (isEmergency) {
       playAlarmSound();
-      speak(d.message);
+      if (d.message) speak(d.message);
     } else if (shouldListen) {
       showQuickReplies();
-      speak(d.message, () => {
-        startListening(30);
-        startNoResponseTimer(30);
-      });
+      if (d.message) {
+        speak(d.message, () => {
+          startListening(30);
+          startNoResponseTimer(30);
+        });
+      }
     } else {
-      speak(d.message);
+      if (d.message) speak(d.message);
     }
 
     refreshEvents();
     refreshNotifications();
   } catch (err) {
+    console.error("sendChat error:", err);
     addChat("ai", "⚠️ 後端通訊錯誤，請檢查伺服器狀態。");
   }
 }
