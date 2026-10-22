@@ -159,6 +159,20 @@
         <span class="agentPulse">即時聆聽守護中</span>
       </div>
 
+      <!-- Agent Status Panel -->
+      <div class="agentStatusPanel" id="agentStatusPanel">
+        <div class="statusRow">
+          <span class="statusItem">LLM: <b id="agentLlmStatus" class="statusBadge offline">檢查中...</b></span>
+          <span class="statusItem">Provider: <b id="agentProvider">-</b></span>
+          <span class="statusItem">Model: <b id="agentModel">-</b></span>
+        </div>
+        <div class="statusRow">
+          <span class="statusItem">Intent: <b id="agentIntent" class="statusTag unknown">IDLE</b> <span id="agentIntentSource" class="sourceTag" style="display:none;"></span></span>
+          <span class="statusItem">State: <b id="agentState">IDLE</b></span>
+          <span class="statusItem">Risk: <b id="agentRiskLevel">LOW</b></span>
+        </div>
+      </div>
+
       <div
         id="chatLog"
         class="chatLog"
