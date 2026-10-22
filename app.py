@@ -221,6 +221,8 @@ async def infer_ws(
     try:
         while True:
             msg = await websocket.receive()
+            if msg.get("type") == "websocket.disconnect":
+                break
             if "bytes" in msg and msg["bytes"]:
                 data = msg["bytes"]
             elif "text" in msg and msg["text"]:
@@ -234,7 +236,7 @@ async def infer_ws(
                 except Exception:
                     continue
             else:
-                continue
+                break
 
             jpg = np.frombuffer(
                 data,
@@ -293,7 +295,10 @@ async def stream_video_to_ws(session_id: str, video_path: str):
 
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
-        await ws.send_json({"error": "Cannot open video file with OpenCV"})
+        try:
+            await ws.send_json({"error": "Cannot open video file with OpenCV"})
+        except Exception:
+            pass
         return
 
     fps = cap.get(cv2.CAP_PROP_FPS)
@@ -303,6 +308,9 @@ async def stream_video_to_ws(session_id: str, video_path: str):
 
     try:
         while cap.isOpened():
+            if active_websockets.get(session_id) != ws:
+                break
+
             ret, frame = cap.read()
             if not ret:
                 break
@@ -319,24 +327,31 @@ async def stream_video_to_ws(session_id: str, video_path: str):
             _, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 60])
             frame_b64 = "data:image/jpeg;base64," + base64.b64encode(buf).decode("utf-8")
 
-            await ws.send_json({
-                "pose_detected": pose.detected,
-                "keypoints": pose.display_points,
-                "connections": COCO17_CONNECTIONS,
-                "frame_width": int(frame.shape[1]),
-                "frame_height": int(frame.shape[0]),
-                "frame_image": frame_b64,
-                **analysis,
-            })
+            try:
+                await ws.send_json({
+                    "pose_detected": pose.detected,
+                    "keypoints": pose.display_points,
+                    "connections": COCO17_CONNECTIONS,
+                    "frame_width": int(frame.shape[1]),
+                    "frame_height": int(frame.shape[0]),
+                    "frame_image": frame_b64,
+                    **analysis,
+                })
+            except Exception:
+                break
 
             cost = asyncio.get_event_loop().time() - t_start
             sleep_time = max(0.001, frame_delay - cost)
             await asyncio.sleep(sleep_time)
 
-        await ws.send_json({
-            "video_finished": True,
-            "summary": "影片已播畢。"
-        })
+        if active_websockets.get(session_id) == ws:
+            try:
+                await ws.send_json({
+                    "video_finished": True,
+                    "summary": "影片已播畢。"
+                })
+            except Exception:
+                pass
     except asyncio.CancelledError:
         pass
     except Exception as e:
@@ -379,5 +394,5 @@ if __name__ == "__main__":
     print("Starting UP-Fall & Le2i UAGF Web Agent Server...")
     print("Access locally: http://127.0.0.1:8000")
     print("=" * 60)
-    uvicorn.run("app:app", host="127.0.0.1", port=8000, reload=True)
+    uvicorn.run("app:app", host="127.0.0.1", port=8000, reload=False)
 

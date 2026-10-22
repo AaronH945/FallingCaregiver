@@ -14,5 +14,5 @@ echo.
 echo ======================================================================
 echo 正在啟動伺服器...
 echo.
-python -X utf8 -m uvicorn app:app --host 127.0.0.1 --port 8000 --reload
+python -X utf8 -m uvicorn app:app --host 127.0.0.1 --port 8000
 pause
