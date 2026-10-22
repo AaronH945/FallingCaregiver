@@ -109,6 +109,11 @@ document.getElementById("connectBackendBtn").onclick = async () => {
   const inputUrl = document.getElementById("backendUrlInput").value.trim().replace(/\/+$/, "");
   if (!inputUrl) return alert("請輸入後端網址");
 
+  if (location.protocol === "https:" && inputUrl.startsWith("http://")) {
+    alert(`⚠️ 瀏覽器 Mixed Content 安全性限制：\n\n您目前在 HTTPS 網頁 (https://aaronh945.github.io)，瀏覽器基於安全性策略會自動阻擋網頁連線至不安全的 HTTP (${inputUrl})。\n\n✅ 建議做法：\n1. 最順暢做法：請直接在瀏覽器網址列開啟本地網址：\n   👉 http://127.0.0.1:8000/\n   即可直接進行本地推論與影片串流！\n2. 若一定要從 GitHub Pages 遠端連線，請使用 ngrok (ngrok http 8000) 取得 HTTPS 轉發網址填入。`);
+    return;
+  }
+
   backendBaseUrl = inputUrl;
   const badge = document.getElementById("statusBadge");
   badge.textContent = "連線中...";
@@ -267,12 +272,35 @@ function handleDemoVideoUpload(f) {
       document.getElementById("statusBadge").textContent = `影片播放中 (${f.name})`;
       document.getElementById("statusBadge").style.background = "#15803d";
       addChat("ai", `🎞️ 已載入視訊「${f.name}」（${sizeMB} MB）。您可搭配點選「💥 模擬跌倒情境」體驗即時 AI 判斷與守護對話。`);
+
+      // 在骨架畫布啟動同步展示動畫
+      startDemoTrackingAnimation();
     } catch (err) {
       alert("瀏覽器播放失敗：" + err.message);
     }
   } else {
-    addChat("ai", `💡 提示：偵測到「${f.name}」（${ext.toUpperCase()} 格式）。瀏覽器原生不支援直接播放此編碼格式。若要進行 OpenCV 即時骨架推論，請點選上方「⚙️ 連接後端伺服器」連線至本地 http://127.0.0.1:8000 即可直接解碼串流分析！`);
+    const tipMsg = `💡 視訊格式提醒：\n\n您選擇的檔案「${f.name}」為 ${ext.toUpperCase()} 格式（UP-Fall / Le2i 原始資料集格式）。\n\n由於現代瀏覽器原生不支援直接解碼播放 ${ext.toUpperCase()} 視訊，此格式必須由後端 Python (OpenCV) 進行逐幀串流解碼與 AI 姿態推論。\n\n✅ 建議做法：\n請直接在瀏覽器開啟本地端網址：\nhttp://127.0.0.1:8000/\n即可直接上傳此影片並完整分析！`;
+    alert(tipMsg);
+    addChat("ai", tipMsg.replace(/\n/g, " "));
+
+    const badge = document.getElementById("statusBadge");
+    badge.textContent = `請開啟本地端 http://127.0.0.1:8000`;
+    badge.style.background = "#d97706";
+
+    drawEmptySkeleton(`${ext.toUpperCase()} 需後端 OpenCV 解碼，請開啟 http://127.0.0.1:8000`);
   }
+}
+
+function startDemoTrackingAnimation() {
+  if (demoAnimTimer) clearInterval(demoAnimTimer);
+  let frameCount = 0;
+  demoAnimTimer = setInterval(() => {
+    frameCount++;
+    // 微幅晃動骨架以呈現即時追蹤效果
+    const jitter = Math.sin(frameCount * 0.2) * 10;
+    const trackingKps = SKELETON_NORMAL.map(pt => [pt[0] + jitter, pt[1], pt[2]]);
+    drawSkeleton(trackingKps, "TRACKING (ADL: 98%)");
+  }, 100);
 }
 
 function uploadAndProcessVideo(f) {
