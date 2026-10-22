@@ -21,21 +21,22 @@
   <!-- GitHub Pages 專屬展示提示列 -->
   <div class="demoBanner" id="demoBanner">
     <span>
-      🌟 <b>GitHub Pages 線上展示版</b>：可直接點選右側按鈕進行情境模擬體驗，或輸入後端網址進行即時推論連線！
+      🌟 <b>GitHub Pages 線上展示版</b>：您目前在線上頁面。若已在電腦執行後端，請點擊右側按鈕開啟本機版以使用即時 AI 與 Webcam 監控！
     </span>
-    <div style="display:flex; gap:8px;">
-      <button id="toggleBackendConfig">⚙️ 連接後端伺服器</button>
+    <div style="display:flex; gap:8px; align-items:center;">
+      <a href="http://127.0.0.1:8000/" target="_blank" style="display:inline-flex; align-items:center; padding:7px 16px; background:#2563eb; color:#ffffff; border-radius:8px; text-decoration:none; font-size:13px; font-weight:700; box-shadow:0 2px 6px rgba(37,99,235,0.4);">🚀 開啟本機完整版 (推薦)</a>
+      <button id="toggleBackendConfig">⚙️ 遠端連線設定</button>
     </div>
   </div>
 
   <!-- 後端連線設定（可折疊） -->
   <div class="backendConfigBar" id="backendConfigBar">
     <label for="backendUrlInput"><b>後端伺服器網址 (FastAPI / WebSocket)：</b></label>
-    <input id="backendUrlInput" type="text" placeholder="例如：http://127.0.0.1:8000 或 ngrok 轉發網址" value="http://127.0.0.1:8000"/>
+    <input id="backendUrlInput" type="text" placeholder="例如：https://xxxx.ngrok-free.app (本機請直接點上方按鈕)" value=""/>
     <button id="connectBackendBtn">連線</button>
     <button id="resetDemoBtn" style="background:#64748b;">回到展示模式</button>
     <div style="font-size:12px; color:#94a3b8; width:100%; margin-top:4px;">
-      💡 本機已執行後端時，最推薦直接點擊開啟：<a href="http://127.0.0.1:8000/" target="_blank" style="color:#38bdf8; text-decoration:underline; font-weight:600;">http://127.0.0.1:8000/</a>（原生同源連線，不受瀏覽器 Mixed Content 限制）
+      💡 若後端在同一台電腦上執行，請直接點擊 <a href="http://127.0.0.1:8000/" target="_blank" style="color:#38bdf8; text-decoration:underline; font-weight:700;">開啟 http://127.0.0.1:8000/</a>（原生同源連線，不受瀏覽器 Mixed Content 限制）。
     </div>
   </div>
 
