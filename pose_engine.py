@@ -27,10 +27,27 @@ def _empty_result() -> PoseResult:
         False,
     )
 
+def resolve_mmpose_config(cfg_path_str: str) -> str:
+    p = Path(cfg_path_str)
+    if p.is_file():
+        return str(p)
+    try:
+        import mmpose
+        mim_configs = Path(mmpose.__file__).parent / ".mim" / "configs"
+        cand = mim_configs / cfg_path_str
+        if cand.is_file():
+            return str(cand)
+        matches = list(mim_configs.rglob(p.name))
+        if matches:
+            return str(matches[0])
+    except Exception:
+        pass
+    return cfg_path_str
+
 class MMPoseEngine:
     """
-    Original MMPose HRNet-W48 pose extractor matching the UP-Fall & Le2i UAGF training pipeline.
-    Uses RTMDet-tiny for person bounding box detection and HRNet-W48 for COCO-17 keypoint estimation.
+    Lightweight MMPose pose extractor (defaults to RTMPose-s for ~13ms ultra-low latency real-time inference).
+    Uses RTMDet-tiny for person bounding box detection and RTMPose-s for COCO-17 keypoint estimation.
     """
 
     def __init__(
@@ -69,19 +86,25 @@ class MMPoseEngine:
         from mmdet.apis import DetInferencer
         from mmpose.apis import init_model
 
-        cfg = Path(config_path)
-        ckpt = Path(checkpoint_path)
+        cfg_str = resolve_mmpose_config(config_path)
+        cfg = Path(cfg_str)
         if not cfg.is_file():
             raise FileNotFoundError(f"MMPose config not found at: {config_path}")
-        if not ckpt.is_file():
-            raise FileNotFoundError(f"MMPose checkpoint not found at: {checkpoint_path}")
 
-        print(f"[MMPoseEngine] Initializing MMPose HRNet-W48 ({cfg.name}) on {self.device}...")
-        self.pose_model = init_model(str(cfg), str(ckpt), device=self.device)
+        ckpt_str = checkpoint_path
+        ckpt = Path(ckpt_str)
+        if not ckpt.is_file() and not ckpt_str.startswith("http"):
+            if "rtmpose-s" in cfg.name.lower():
+                ckpt_str = "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/rtmpose-s_simcc-aic-coco_pt-aic-coco_420e-256x192-fcb2599b_20230126.pth"
+            else:
+                raise FileNotFoundError(f"MMPose checkpoint not found at: {checkpoint_path}")
+
+        print(f"[MMPoseEngine] Initializing lightweight MMPose model ({cfg.stem}) on {self.device}...")
+        self.pose_model = init_model(str(cfg), ckpt_str, device=self.device)
 
         print(f"[MMPoseEngine] Initializing RTMDet person detector ({det_model}) on {self.device}...")
         self.detector = DetInferencer(model=det_model, device=self.device, show_progress=False)
-        print("[MMPoseEngine] MMPose + RTMDet successfully initialized and ready.")
+        print(f"[MMPoseEngine] MMPose ({cfg.stem}) + RTMDet successfully initialized and ready.")
 
     def infer(self, frame_bgr: np.ndarray) -> PoseResult:
         from mmengine.registry import init_default_scope

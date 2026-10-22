@@ -25,12 +25,13 @@ class Settings:
     pose_engine: str = os.getenv("POSE_ENGINE", "mmpose").strip().lower()
     pose_config: str = os.getenv(
         "POSE_CONFIG",
-        "external_uagf/pose_assets/td-hm_hrnet-w48_8xb32-210e_coco-256x192.py"
+        "body_2d_keypoint/rtmpose/coco/rtmpose-s_8xb256-420e_coco-256x192.py"
     ).strip()
     pose_checkpoint: str = os.getenv(
         "POSE_CHECKPOINT",
-        "external_uagf/pose_assets/td-hm_hrnet-w48_8xb32-210e_coco-256x192-0e67c616_20220913.pth"
+        "external_uagf/pose_assets/rtmpose-s_simcc-aic-coco_pt-aic-coco_420e-256x192-fcb2599b_20230126.pth"
     ).strip()
+
     pose_det_model: str = os.getenv("POSE_DET_MODEL", "rtmdet_tiny_8xb32-300e_coco").strip()
     pose_det_conf: float = float(os.getenv("POSE_DET_CONF", "0.3"))
     pose_kpt_conf: float = float(os.getenv("POSE_KPT_CONF", "0.2"))
