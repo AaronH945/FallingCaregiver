@@ -93,6 +93,10 @@ def get_events(
         )
     }
 
+class RespondRequest(BaseModel):
+    session_id: str
+    status: str
+
 @app.post("/api/chat")
 def chat(
     req: ChatRequest
@@ -100,6 +104,16 @@ def chat(
     return agent.chat(
         req.session_id,
         req.text
+    )
+
+@app.post("/api/respond")
+def respond_endpoint(
+    req: RespondRequest
+):
+    text = "我沒事" if req.status in {"ok", "safe"} else "我需要幫忙"
+    return agent.chat(
+        req.session_id,
+        text
     )
 
 @app.post("/api/no-response/{session_id}")

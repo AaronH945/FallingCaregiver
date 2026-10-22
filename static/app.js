@@ -475,6 +475,7 @@ function addChat(
   who,
   text
 ) {
+  if (!text) return;
 
   const box =
     document.getElementById(
