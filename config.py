@@ -54,7 +54,7 @@ class Settings:
         "external_uagf/checkpoints/uagf_best.pt"
     ).strip()
 
-    voice_timeout_sec: int = int(os.getenv("VOICE_TIMEOUT_SEC", "30"))
+    voice_timeout_sec: int = int(os.getenv("VOICE_TIMEOUT_SEC", "20"))
 
     # -----------------------------
     # LLM Agent Configuration

@@ -12,6 +12,7 @@ let frameTimer = null;
 let noResponseTimer = null;
 let lastFallAlarmTimestamp = 0;
 let demoAnimTimer = null;
+let isSourceRunning = false;
 
 const video = document.getElementById("rgbVideo");
 const capture = document.getElementById("captureCanvas");
@@ -280,6 +281,7 @@ document.getElementById("startCam").onclick = async () => {
     video.style.display = "block";
     document.getElementById("rgbImg").style.display = "none";
     await video.play();
+    isSourceRunning = true;
 
     badge.textContent = isDemoMode ? "Webcam 運行中 (展示模式)" : "Webcam 串流中";
     badge.style.background = "#15803d";
@@ -336,6 +338,7 @@ function handleDemoVideoUpload(f) {
       video.muted = true;
       video.playsInline = true;
       video.play();
+      isSourceRunning = true;
 
       document.getElementById("statusBadge").textContent = `影片播放中 (${f.name})`;
       document.getElementById("statusBadge").style.background = "#15803d";
@@ -402,10 +405,12 @@ function uploadAndProcessVideo(f) {
       try {
         const data = JSON.parse(xhr.responseText);
         if (data.status === "started") {
+          isSourceRunning = true;
           badge.textContent = `影片串流分析中 (${f.name})`;
           badge.style.background = "#15803d";
           addChat("ai", `✅ 影片「${f.name}」已開始串流，即時分析人體骨架與跌倒風險。`);
         } else {
+          isSourceRunning = false;
           badge.textContent = "影片處理失敗";
           badge.style.background = "#b91c1c";
           addChat("ai", `⚠️ 伺服器回傳：${data.error || '啟動失敗'}`);
@@ -414,6 +419,7 @@ function uploadAndProcessVideo(f) {
         console.error("JSON parse error:", err);
       }
     } else {
+      isSourceRunning = false;
       badge.textContent = "上傳失敗";
       badge.style.background = "#b91c1c";
       addChat("ai", `⚠️ 上傳失敗 (HTTP ${xhr.status})，請確認後端伺服器狀態。`);
@@ -421,6 +427,7 @@ function uploadAndProcessVideo(f) {
   };
 
   xhr.onerror = () => {
+    isSourceRunning = false;
     badge.textContent = "連線失敗";
     badge.style.background = "#b91c1c";
     addChat("ai", `⚠️ 無法連接至 ${backendBaseUrl}，請確認伺服器正在運行。`);
@@ -435,6 +442,7 @@ document.getElementById("stopBtn").onclick = () => {
 };
 
 function stopSource(notifyServer = true) {
+  isSourceRunning = false;
   if (demoAnimTimer) {
     clearInterval(demoAnimTimer);
     demoAnimTimer = null;
@@ -447,32 +455,41 @@ function stopSource(notifyServer = true) {
     clearInterval(frameTimer);
     frameTimer = null;
   }
-  video.pause();
-  video.srcObject = null;
-  video.removeAttribute("src");
+  try {
+    video.pause();
+    video.srcObject = null;
+    video.removeAttribute("src");
+  } catch {}
   video.style.display = "block";
-  document.getElementById("rgbImg").style.display = "none";
+
+  const rgbImg = document.getElementById("rgbImg");
+  if (rgbImg) {
+    rgbImg.removeAttribute("src");
+    rgbImg.style.display = "none";
+  }
+
+  // 清除骨架畫布
+  drawEmptySkeleton("純骨架偵測畫布 (已停止)");
+
+  // 停止語音播音、麥克風監聽與安全倒數
+  if (window.speechSynthesis) {
+    try { window.speechSynthesis.cancel(); } catch {}
+  }
+  isSpeaking = false;
+  stopListening();
+  if (noResponseTimer) {
+    clearTimeout(noResponseTimer);
+    noResponseTimer = null;
+  }
+  hideQuickReplies();
 
   if (notifyServer && !isDemoMode && sessionId) {
     fetch(`${backendBaseUrl}/api/stop-video/${sessionId}`, { method: 'POST' }).catch(() => {});
   }
-  if (stream) {
-    stream.getTracks().forEach(t => t.stop());
-    stream = null;
-  }
-  if (frameTimer) {
-    clearInterval(frameTimer);
-    frameTimer = null;
-  }
-  video.pause();
-  video.srcObject = null;
-  video.removeAttribute("src");
-  video.style.display = "block";
-  document.getElementById("rgbImg").style.display = "none";
 
   const badge = document.getElementById("statusBadge");
-  badge.textContent = isDemoMode ? "體驗展示模式" : `Session ${sessionId}`;
-  badge.style.background = isDemoMode ? "#059669" : "#2c7be5";
+  badge.textContent = isDemoMode ? "體驗展示模式" : `Session ${sessionId} (已停止)`;
+  badge.style.background = isDemoMode ? "#059669" : "#4b5563";
 }
 
 function startFrameLoop() {
@@ -583,6 +600,10 @@ function drawEmptySkeleton(hint = "純骨架偵測畫布") {
 // 推論結果處理 (共用核心，支援後端與展示模式)
 // ==========================================
 function handleInference(d) {
+  if (!isDemoMode && !isSourceRunning) {
+    return;
+  }
+
   if (d.error) {
     console.error("Server error:", d.error);
     addChat("ai", `⚠️ 伺服器錯誤：${d.error}`);
@@ -599,6 +620,7 @@ function handleInference(d) {
 
   // 2. 影片播畢處理
   if (d.video_finished) {
+    isSourceRunning = false;
     const badge = document.getElementById("statusBadge");
     badge.textContent = "影片播放完畢";
     badge.style.background = "#2c7be5";
@@ -636,6 +658,13 @@ function handleInference(d) {
   const isDirectFall = d.label_name === "FALL" && (d.fall_prob || 0) > 0.6;
 
   if (hasVoicePrompt || isDirectFall) {
+    // 若目前正在等待使用者回答（正在聆聽、或倒數計時器計時中、或正在播音），
+    // 必須暫停發出任何重複聲音，絕不打斷使用者或自言自語！
+    if (isListening || noResponseTimer || isSpeaking) {
+      console.log("正在等待使用者回答中，暫停重複語音提示。");
+      return;
+    }
+
     const now = Date.now();
     if (now - lastFallAlarmTimestamp < 5000) {
       console.log("5秒跌倒警報冷卻中，略過重複語音詢問。");
@@ -650,8 +679,8 @@ function handleInference(d) {
       addEventItem(`🚨 偵測到跌倒 (FALL, 置信度: ${Math.round(pFall * 100)}%)`, "high");
 
       speak(promptMsg, () => {
-        startListening(30);
-        startNoResponseTimer(30);
+        startListening(20);
+        startNoResponseTimer(20);
       });
     }
   }
@@ -959,8 +988,8 @@ async function sendChat(text) {
       // 需要補充具體情況引導
       showQuickReplies();
       speak(res.message, () => {
-        startListening(30);
-        startNoResponseTimer(30);
+        startListening(20);
+        startNoResponseTimer(20);
       });
     }
     return;
@@ -1005,8 +1034,8 @@ async function sendChat(text) {
       showQuickReplies();
       if (d.message) {
         speak(d.message, () => {
-          startListening(30);
-          startNoResponseTimer(30);
+          startListening(20);
+          startNoResponseTimer(20);
         });
       }
     } else {
@@ -1065,6 +1094,34 @@ document.getElementById("chatInput").onkeydown = e => {
 // 語音合成 (TTS)
 // ==========================================
 let isSpeaking = false;
+let lastSpokenText = "";
+let lastSpokenTime = 0;
+let checkSpeakingTimer = null;
+
+function isEchoOfAi(text) {
+  if (!text) return false;
+  if (isSpeaking || (Date.now() - lastSpokenTime < 1500)) return true;
+  const clean = text.replace(/[\s\p{P}]/gu, "").toLowerCase();
+  if (!clean) return false;
+
+  if (lastSpokenText) {
+    const cleanAi = lastSpokenText.replace(/[\s\p{P}]/gu, "").toLowerCase();
+    if (clean.length >= 2 && (cleanAi.includes(clean) || clean.includes(cleanAi))) return true;
+  }
+
+  const aiPhrases = [
+    "偵測到您可能跌倒", "可能跌倒", "您還好嗎", "您好嗎", "沒事吧", "請問",
+    "聽到您的回覆", "具體情況", "請問您有受傷", "已解除", "常態監控",
+    "常態守護", "收到求助", "啟動緊急通報", "保持冷靜"
+  ];
+  for (const phrase of aiPhrases) {
+    const cleanPhrase = phrase.replace(/[\s\p{P}]/gu, "").toLowerCase();
+    if (clean === cleanPhrase || (clean.length >= 3 && (cleanPhrase.includes(clean) || clean.includes(cleanPhrase)))) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function speak(text, onEnd) {
   if (!document.getElementById("ttsToggle").checked) {
@@ -1076,26 +1133,51 @@ function speak(text, onEnd) {
     return;
   }
 
+  stopListening();
   window.speechSynthesis.cancel();
+
   const u = new SpeechSynthesisUtterance(text);
   u.lang = "zh-TW";
   u.rate = 1.05;
 
   isSpeaking = true;
-  stopListening();
+  lastSpokenText = (text || "").trim();
+  lastSpokenTime = Date.now();
 
-  u.onend = () => {
-    isSpeaking = false;
-    // 預留 800ms 靜音緩衝，確保喇叭餘音散去，避免麥克風收到 AI 自己的聲音
+  let hasStartedSpeaking = false;
+  let finished = false;
+
+  const onSpeechDone = () => {
+    if (finished) return;
+    finished = true;
+    if (checkSpeakingTimer) {
+      clearInterval(checkSpeakingTimer);
+      checkSpeakingTimer = null;
+    }
+    // 預留 1200ms 靜音緩衝，確保喇叭餘音消散，徹底避免麥克風收到 AI 自己的聲音
     setTimeout(() => {
+      isSpeaking = false;
+      lastSpokenTime = Date.now();
       if (onEnd) onEnd();
-    }, 800);
+    }, 1200);
   };
 
-  u.onerror = () => {
-    isSpeaking = false;
-    if (onEnd) onEnd();
+  u.onstart = () => {
+    hasStartedSpeaking = true;
   };
+  u.onend = onSpeechDone;
+  u.onerror = onSpeechDone;
+
+  let pollCount = 0;
+  checkSpeakingTimer = setInterval(() => {
+    pollCount++;
+    if (hasStartedSpeaking && !window.speechSynthesis.speaking && pollCount > 5) {
+      onSpeechDone();
+    }
+    if (pollCount > 200) {
+      onSpeechDone();
+    }
+  }, 100);
 
   window.speechSynthesis.speak(u);
 }
@@ -1119,7 +1201,7 @@ function setupRecognition() {
   r.interimResults = true;
 
   r.onresult = e => {
-    if (isSpeaking) return;
+    if (isSpeaking || (Date.now() - lastSpokenTime < 1500)) return;
     let finalStr = "";
     for (let i = e.resultIndex; i < e.results.length; ++i) {
       if (e.results[i].isFinal) {
@@ -1127,7 +1209,7 @@ function setupRecognition() {
       }
     }
     finalStr = finalStr.trim();
-    if (finalStr) {
+    if (finalStr && !isEchoOfAi(finalStr)) {
       console.log("STT recognized:", finalStr);
       sendChat(finalStr);
     }
@@ -1146,7 +1228,7 @@ function setupRecognition() {
   return r;
 }
 
-function startListening(timeoutSec = 30) {
+function startListening(timeoutSec = 20) {
   if (isSpeaking) return;
   if (!recognition) recognition = setupRecognition();
   if (!recognition) return;
@@ -1192,25 +1274,25 @@ document.getElementById("micBtn").onclick = () => {
   if (isListening) {
     stopListening();
   } else {
-    startListening(30);
+    startListening(20);
   }
 };
 
 // ==========================================
-// 30 秒無回應自動通報計時器
+// 20 秒無回應自動通報計時器
 // ==========================================
-function startNoResponseTimer(seconds = 30) {
+function startNoResponseTimer(seconds = 20) {
   clearTimeout(noResponseTimer);
   noResponseTimer = setTimeout(async () => {
     hideQuickReplies();
     stopListening();
-    const alertMsg = "⚠️ 超過30秒未收到您的回應，疑似失去意識或無法行動！系統已自動升級為最高緊急狀態，已發出警報並通知緊急聯絡人與醫護中心！";
+    const alertMsg = "⚠️ 超過20秒未收到您的回應，疑似失去意識或無法行動！系統已自動升級為最高緊急狀態，已發出警報並通知緊急聯絡人與醫護中心！";
     addChat("ai", alertMsg);
     playAlarmSound();
     speak(alertMsg);
 
     if (isDemoMode) {
-      addNotificationItem("🚨 [緊急升級] 跌倒超過 30 秒無回應，已自動撥打 119 並通報緊急聯絡人！");
+      addNotificationItem("🚨 [緊急升級] 跌倒超過 20 秒無回應，已自動撥打 119 並通報緊急聯絡人！");
       document.getElementById("risk").textContent = "HIGH";
       document.getElementById("risk").style.color = "#dc2626";
     } else {

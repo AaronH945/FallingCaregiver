@@ -70,10 +70,11 @@ class SessionManager:
         threshold = float(settings.fall_threshold or pred.get("decision_threshold", 0.70))
 
         # Determine semantic state
-        if s.risk in {"HIGH", "EMERGENCY"} and s.active_fall and (ground_time >= 25.0 or s.risk == "EMERGENCY"):
+        if s.risk in {"HIGH", "EMERGENCY"} and s.active_fall and (ground_time >= 20.0 or s.risk == "EMERGENCY"):
             state = "EMERGENCY"
         elif s.active_fall:
             state = "POST_FALL_MONITOR" if s.voice_answered else "VOICE_CHECK"
+
         elif len(s.frames) > 0:
             state = "MONITORING"
         else:
@@ -456,14 +457,14 @@ class SessionManager:
         if has_recovered:
             s.active_fall = False
             s.risk = "LOW"
-            s.latest_summary = "30秒內未收到語音回覆，但經姿態辨識對象跌倒後已自行起身恢復活動（ADL），維持持續監控，暫不啟動緊急通報。"
+            s.latest_summary = "20秒內未收到語音回覆，但經姿態辨識對象跌倒後已自行起身恢復活動（ADL），維持持續監控，暫不啟動緊急通報。"
             self.store.add(
                 session_id=session_id,
                 category="ADL",
                 probability=latest_p,
                 raw_label="RECOVERED_AUTO",
                 risk="LOW",
-                note="30秒無回應但偵測對象跌倒後已自行起身恢復",
+                note="20秒無回應但偵測對象跌倒後已自行起身恢復",
             )
             return {
                 "message": s.latest_summary,
@@ -471,14 +472,14 @@ class SessionManager:
                 "recovered": True,
             }
 
-        # 3. 30 秒後無回應且對象跌倒後「沒有恢復」（持續倒地受困）才升級為緊急通報！
+        # 3. 20 秒後無回應且對象跌倒後「沒有恢復」（持續倒地受困）才升級為緊急通報！
         s.risk = "HIGH"
         actions = self.notifier.simulate(
             session_id,
             "HIGH",
-            "跌倒後30秒無回應且未起身恢復活動（疑似倒地受困）"
+            "跌倒後20秒無回應且未起身恢復活動（疑似倒地受困）"
         )
-        s.latest_summary = "30秒內未收到語音回覆，且經姿態辨識受測者跌倒後尚未恢復活動（疑似倒地受困無法起身），已升級啟動緊急通報流程！"
+        s.latest_summary = "20秒內未收到語音回覆，且經姿態辨識受測者跌倒後尚未恢復活動（疑似倒地受困無法起身），已升級啟動緊急通報流程！"
 
         self.store.add(
             session_id=session_id,
@@ -486,8 +487,9 @@ class SessionManager:
             probability=latest_p,
             raw_label="NO_RESPONSE_UNRECOVERED",
             risk="HIGH",
-            note="跌倒30秒無回應且未起身，升級為緊急通報",
+            note="跌倒20秒無回應且未起身，升級為緊急通報",
         )
+
 
         return {
             "message": s.latest_summary,

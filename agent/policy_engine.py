@@ -80,12 +80,12 @@ class PolicyEngine:
             target_state = "POST_FALL_MONITOR"
             active_fall = True
             # Escalate risk if prolonged ground time
-            if ground_sec >= 25.0:
+            if ground_sec >= 20.0:
                 target_risk = "HIGH"
                 actions = self.notifier.simulate(
                     session_id,
                     "HIGH",
-                    "使用者身體微恙/不確定能否起身，且倒地時間逾25秒"
+                    "使用者身體微恙/不確定能否起身，且倒地時間逾20秒"
                 )
                 message = "收到您的反映。由於倒地時間較長，系統已主動通知緊急聯絡人予以關注，請保持冷靜切勿勉強移動。"
                 decision = "ESCALATE_UNCERTAIN_PROLONGED"
@@ -111,7 +111,7 @@ class PolicyEngine:
                 target_risk = "LOW"
                 target_state = "MONITORING"
                 active_fall = False
-                message = "30秒內未收到語音回覆，但經姿態辨識受測者已自行起身恢復活動（ADL），維持持續監控，暫不啟動緊急通報。"
+                message = "20秒內未收到語音回覆，但經姿態辨識受測者已自行起身恢復活動（ADL），維持持續監控，暫不啟動緊急通報。"
                 return PolicyDecision(
                     decision="RESOLVE_AUTO_RECOVERED",
                     target_risk=target_risk,
@@ -128,9 +128,9 @@ class PolicyEngine:
                 actions = self.notifier.simulate(
                     session_id,
                     "HIGH",
-                    "跌倒後30秒無回應且未起身恢復活動（疑似倒地受困）"
+                    "跌倒後20秒無回應且未起身恢復活動（疑似倒地受困）"
                 )
-                message = "30秒內未收到語音回覆，且經姿態辨識受測者跌倒後尚未恢復活動（疑似倒地受困無法起身），已升級啟動緊急通報流程！"
+                message = "20秒內未收到語音回覆，且經姿態辨識受測者跌倒後尚未恢復活動（疑似倒地受困無法起身），已升級啟動緊急通報流程！"
                 return PolicyDecision(
                     decision="ESCALATE_TIMEOUT_UNRESPONSIVE",
                     target_risk=target_risk,
@@ -140,6 +140,7 @@ class PolicyEngine:
                     notifications=actions,
                     message=message,
                 )
+
 
         # 5. INFO INTENT
         if intent == "INFO":

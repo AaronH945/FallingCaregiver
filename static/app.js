@@ -133,6 +133,8 @@ function openWS() {
     );
 }
 
+let isSourceRunning = false;
+
 document.getElementById("startCam").onclick = async () => {
   stopSource();
   const badge = document.getElementById("statusBadge");
@@ -196,6 +198,7 @@ document.getElementById("startCam").onclick = async () => {
     fetch(`/api/stop-video/${sessionId}`, { method: 'POST' }).catch(() => {});
 
     await video.play();
+    isSourceRunning = true;
     badge.textContent = "Webcam 串流中";
     badge.style.background = "#15803d";
     addChat("ai", "📷 筆電 Webcam 已啟動，開始即時動作擷取與跌倒監控。");
@@ -262,10 +265,12 @@ function uploadAndProcessVideo(f) {
       try {
         const data = JSON.parse(xhr.responseText);
         if (data.status === "started") {
+          isSourceRunning = true;
           badge.textContent = `影片串流分析中 (${f.name})`;
           badge.style.background = "#15803d";
           addChat("ai", `✅ 影片「${f.name}」已開始串流，即時分析人體骨架與跌倒風險。`);
         } else {
+          isSourceRunning = false;
           badge.textContent = "影片處理失敗";
           badge.style.background = "#b91c1c";
           addChat("ai", `⚠️ 伺服器回傳：${data.error || '啟動失敗'}`);
@@ -274,6 +279,7 @@ function uploadAndProcessVideo(f) {
         console.error("JSON parse error:", err);
       }
     } else {
+      isSourceRunning = false;
       badge.textContent = "上傳失敗";
       badge.style.background = "#b91c1c";
       addChat("ai", `⚠️ 上傳失敗 (HTTP ${xhr.status})，請確認後端伺服器運行中。`);
@@ -281,6 +287,7 @@ function uploadAndProcessVideo(f) {
   };
 
   xhr.onerror = () => {
+    isSourceRunning = false;
     badge.textContent = "連線失敗";
     badge.style.background = "#b91c1c";
     addChat("ai", "⚠️ 無法連接至後端伺服器，請確認 http://127.0.0.1:8000 正在運行。");
@@ -292,6 +299,7 @@ function uploadAndProcessVideo(f) {
 document.getElementById("stopBtn").onclick = () => stopSource(true);
 
 function stopSource(notifyServer = true) {
+  isSourceRunning = false;
   if (frameTimer) clearInterval(frameTimer);
   frameTimer = null;
 
@@ -305,6 +313,30 @@ function stopSource(notifyServer = true) {
     video.srcObject = null;
     video.removeAttribute("src");
   } catch {}
+
+  // 立即清除骨架畫布
+  ctx.clearRect(0, 0, sk.width, sk.height);
+  ctx.fillStyle = "#08111f";
+  ctx.fillRect(0, 0, sk.width, sk.height);
+
+  // 隱藏並清除 RGB 圖片
+  const rgbImg = document.getElementById("rgbImg");
+  if (rgbImg) {
+    rgbImg.removeAttribute("src");
+    rgbImg.style.display = "none";
+  }
+
+  // 停止語音發話、麥克風監聽與安全倒數
+  if ("speechSynthesis" in window) {
+    try { window.speechSynthesis.cancel(); } catch {}
+  }
+  isSpeaking = false;
+  stopListening();
+  if (noResponseTimer) {
+    clearTimeout(noResponseTimer);
+    noResponseTimer = null;
+  }
+  hideQuickReplies();
 
   if (notifyServer && sessionId) {
     fetch(`/api/stop-video/${sessionId}`, { method: 'POST' }).catch(() => {});
@@ -366,6 +398,9 @@ async function sendFrame() {
 }
 
 function handleInference(d) {
+  if (!isSourceRunning) {
+    return;
+  }
 
   if (d.error) {
     console.error("Server error:", d.error);
@@ -373,18 +408,19 @@ function handleInference(d) {
     return;
   }
 
+  if (d.video_finished) {
+    isSourceRunning = false;
+    const badge = document.getElementById("statusBadge");
+    badge.textContent = "影片播放完畢";
+    badge.style.background = "#2c7be5";
+    addChat("ai", "影片播放完畢，推論分析完成。");
+  }
+
   if (d.frame_image) {
     document.getElementById("rgbVideo").style.display = "none";
     const rgbImg = document.getElementById("rgbImg");
     rgbImg.style.display = "block";
     rgbImg.src = d.frame_image;
-  }
-
-  if (d.video_finished) {
-    const badge = document.getElementById("statusBadge");
-    badge.textContent = "影片播放完畢";
-    badge.style.background = "#2c7be5";
-    addChat("ai", "影片播放完畢，推論分析完成。");
   }
 
   drawSkeleton(
@@ -424,23 +460,31 @@ function handleInference(d) {
     refreshEvents();
 
   if (d.voice_prompt) {
+    // 若目前正在等待使用者回答（正在聆聽、或倒數計時器計時中、或正在播音），
+    // 必須暫停發出任何重複聲音，絕不打斷使用者或自言自語造成回音！
+    if (isListeningActive || noResponseTimer || isSpeaking) {
+      console.log("正在等待使用者回答中，暫停重複語音提示。");
+      return;
+    }
+
     const now = Date.now();
     if (now - lastFallAlarmTimestamp < 5000) {
       console.log("5秒跌倒警報冷卻中，略過重複語音詢問。");
-    } else {
-      lastFallAlarmTimestamp = now;
-      addChat("ai", d.voice_prompt);
-      showQuickReplies();
-
-      speak(
-        d.voice_prompt,
-        () => {
-          // 當語音詢問播畢後，啟動麥克風監聽 30 秒，並啟動 30 秒倒數計時
-          startListening(30);
-          startNoResponseTimer(30);
-        }
-      );
+      return;
     }
+
+    lastFallAlarmTimestamp = now;
+    addChat("ai", d.voice_prompt);
+    showQuickReplies();
+
+    speak(
+      d.voice_prompt,
+      () => {
+        // 當語音詢問播畢後，啟動麥克風監聽 20 秒，並啟動 20 秒倒數計時
+        startListening(20);
+        startNoResponseTimer(20);
+      }
+    );
   }
 }
 
@@ -643,9 +687,9 @@ async function sendChat(
   } else if (shouldListen) {
     showQuickReplies();
     speak(d.message, () => {
-      // 播音結束且回音緩衝過後，自動開啟麥克風監聽 30 秒，並啟動安全計時
-      startListening(30);
-      startNoResponseTimer(30);
+      // 播音結束且回音緩衝過後，自動開啟麥克風監聽 20 秒，並啟動安全計時
+      startListening(20);
+      startNoResponseTimer(20);
     });
   } else {
     speak(d.message);
@@ -780,6 +824,10 @@ let checkSpeakingTimer = null;
 
 function isEchoOfAi(text) {
   if (!text) return false;
+  // 若 AI 正在發話中，或距離上次播音結束小於 1.5 秒，一律視為自體回音丟棄
+  if (isSpeaking || (Date.now() - lastSpokenTime < 1500)) {
+    return true;
+  }
   const clean = text.replace(/[\s\p{P}]/gu, "").toLowerCase();
   if (!clean) return false;
 
@@ -794,9 +842,17 @@ function isEchoOfAi(text) {
   // 2. 常見的 AI 提問與固定反饋詞庫（防止房間殘響或回音外洩）
   const aiPhrases = [
     "偵測到您可能跌倒",
+    "可能跌倒",
     "您還好嗎",
     "您好嗎",
-    "可能跌倒",
+    "沒事吧",
+    "請問",
+    "聽到您的回覆",
+    "具體情況",
+    "請問您有受傷",
+    "放慢動作不要勉強移動",
+    "不要勉強移動",
+    "在旁守護監控",
     "已解除警報",
     "維持常態守護監控",
     "常態守護監控",
@@ -812,7 +868,7 @@ function isEchoOfAi(text) {
 
   for (const phrase of aiPhrases) {
     const cleanPhrase = phrase.replace(/[\s\p{P}]/gu, "").toLowerCase();
-    if (clean === cleanPhrase || (clean.length >= 3 && cleanPhrase.includes(clean))) {
+    if (clean === cleanPhrase || (clean.length >= 3 && (cleanPhrase.includes(clean) || clean.includes(cleanPhrase)))) {
       return true;
     }
   }
@@ -847,7 +903,7 @@ function stopListening() {
   }
 }
 
-async function startListening(timeoutSec = 30) {
+async function startListening(timeoutSec = 20) {
   const SR =
     window.SpeechRecognition ||
     window.webkitSpeechRecognition;
@@ -865,10 +921,10 @@ async function startListening(timeoutSec = 30) {
     return;
   }
 
-  // 2. 防殘響緩衝：若距離上次播音結束未滿 800ms，等待回音消散後再啟動
+  // 2. 防殘響緩衝：若距離上次播音結束未滿 1200ms，等待回音消散後再啟動
   const elapsed = Date.now() - lastSpokenTime;
-  if (elapsed < 800) {
-    setTimeout(() => startListening(timeoutSec), 800 - elapsed);
+  if (elapsed < 1200) {
+    setTimeout(() => startListening(timeoutSec), 1200 - elapsed);
     return;
   }
 
@@ -908,7 +964,7 @@ async function startListening(timeoutSec = 30) {
   }
   const input = document.getElementById("chatInput");
   if (input) {
-    input.placeholder = "🎙️ 正在聆聽，請說「我沒事」或「需要幫忙」...";
+    input.placeholder = `🎙️ 正在聆聽 (${timeoutSec}秒)，請說「我沒事」或「需要幫忙」...`;
   }
 
   listeningInterval = setInterval(() => {
@@ -933,9 +989,9 @@ async function startListening(timeoutSec = 30) {
     };
 
     rec.onresult = e => {
-      // 若在辨識過程中 AI 突然開始播音，即刻丟棄結果以防自體回音
-      if (isSpeaking || (window.speechSynthesis && window.speechSynthesis.speaking)) {
-        console.warn("偵測到 AI 正在播音，已主動攔截丟棄麥克風輸入。");
+      // 若在辨識過程中 AI 正在播音或距離播音結束不到1.5秒，即刻丟棄結果以防自體回音
+      if (isSpeaking || (Date.now() - lastSpokenTime < 1500) || (window.speechSynthesis && window.speechSynthesis.speaking)) {
+        console.warn("偵測到 AI 播音或餘音中，已主動攔截丟棄麥克風輸入。");
         return;
       }
 
@@ -1011,7 +1067,7 @@ document.getElementById("micBtn").onclick = () => {
     stopListening();
     return;
   }
-  startListening(30);
+  startListening(20);
 };
 
 function speak(text, onEnd) {
@@ -1044,6 +1100,7 @@ function speak(text, onEnd) {
   u.rate = 1.0;
 
   let finished = false;
+  let hasStartedSpeaking = false;
 
   const onSpeechDone = () => {
     if (finished) return;
@@ -1053,7 +1110,7 @@ function speak(text, onEnd) {
       checkSpeakingTimer = null;
     }
 
-    // 2. 播音結束後，等待 800ms 的回音消散靜音緩衝期（Acoustic Echo Gap），
+    // 2. 播音結束後，等待 1200ms 的回音消散靜音緩衝期（Acoustic Echo Gap），
     // 徹底等喇叭播放的物理聲波與系統緩衝區消退，才開啟麥克風！
     setTimeout(() => {
       isSpeaking = false;
@@ -1065,21 +1122,24 @@ function speak(text, onEnd) {
         micBtn.textContent = "🎤";
       }
       if (onEnd) onEnd();
-    }, 800);
+    }, 1200);
   };
 
+  u.onstart = () => {
+    hasStartedSpeaking = true;
+  };
   u.onend = onSpeechDone;
   u.onerror = onSpeechDone;
 
-  // 3. 雙重保險防呆：Chrome 的 speechSynthesis 有時 onend 不觸發或提前觸發，
-  // 使用定時輪詢檢查 speechSynthesis.speaking 是否已完全結束
+  // 3. 雙重保險防呆：只有在「確認已開始播放 (hasStartedSpeaking)」之後，
+  // 才可根據 !speechSynthesis.speaking 判斷播音結束；避免 Chrome 初始化前幾百毫秒 speaking 為 false 造成提早誤判！
   let pollCount = 0;
   checkSpeakingTimer = setInterval(() => {
     pollCount++;
-    if (!speechSynthesis.speaking && pollCount > 5) {
+    if (hasStartedSpeaking && !speechSynthesis.speaking && pollCount > 5) {
       onSpeechDone();
     }
-    if (pollCount > 150) {
+    if (pollCount > 200) {
       onSpeechDone();
     }
   }, 100);
@@ -1087,7 +1147,7 @@ function speak(text, onEnd) {
   speechSynthesis.speak(u);
 }
 
-function startNoResponseTimer(seconds = 30) {
+function startNoResponseTimer(seconds = 20) {
   clearTimeout(noResponseTimer);
 
   noResponseTimer = setTimeout(

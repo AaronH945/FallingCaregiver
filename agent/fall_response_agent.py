@@ -348,8 +348,9 @@ class FallResponseAgent:
             intent_source=intent_source,
             reason=reason,
             message=decision.message,
-            summary="30秒逾時無回應",
+            summary="20秒逾時無回應",
             risk=decision.target_risk,
+
             state=decision.target_state,
             notifications=decision.notifications,
             listen=False,
