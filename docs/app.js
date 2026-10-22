@@ -437,7 +437,7 @@ const SKELETON_EDGES = [
   [12, 14], [14, 16]               // 右腿
 ];
 
-function drawSkeleton(keypoints, statusText = "") {
+function drawSkeleton(points, connections, fw = 640, fh = 480) {
   ctx.clearRect(0, 0, sk.width, sk.height);
   ctx.fillStyle = "#09111f";
   ctx.fillRect(0, 0, sk.width, sk.height);
@@ -452,42 +452,51 @@ function drawSkeleton(keypoints, statusText = "") {
     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(sk.width, y); ctx.stroke();
   }
 
-  if (!keypoints || keypoints.length === 0) return;
+  if (!points || points.length === 0) return;
 
-  // 骨架連線
-  ctx.lineWidth = 3;
+  const sx = (fw && fw > 0) ? (sk.width / fw) : 1;
+  const sy = (fh && fh > 0) ? (sk.height / fh) : 1;
+  const edges = (connections && connections.length > 0) ? connections : SKELETON_EDGES;
+
+  ctx.lineWidth = 3.5;
   ctx.strokeStyle = "#38bdf8";
-  for (const [i, j] of SKELETON_EDGES) {
-    const p1 = keypoints[i];
-    const p2 = keypoints[j];
+
+  for (const [a, b] of edges) {
+    const p1 = points[a];
+    const p2 = points[b];
     if (!p1 || !p2) continue;
-    if ((p1[2] || 1) < 0.2 || (p2[2] || 1) < 0.2) continue;
+
+    const c1 = p1.c !== undefined ? p1.c : (p1[2] !== undefined ? p1[2] : 1);
+    const c2 = p2.c !== undefined ? p2.c : (p2[2] !== undefined ? p2[2] : 1);
+    if (c1 < 0.2 || c2 < 0.2) continue;
+
+    const x1 = (p1.x !== undefined ? p1.x : p1[0]) * sx;
+    const y1 = (p1.y !== undefined ? p1.y : p1[1]) * sy;
+    const x2 = (p2.x !== undefined ? p2.x : p2[0]) * sx;
+    const y2 = (p2.y !== undefined ? p2.y : p2[1]) * sy;
 
     ctx.beginPath();
-    ctx.moveTo(p1[0], p1[1]);
-    ctx.lineTo(p2[0], p2[1]);
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
     ctx.stroke();
   }
 
-  // 關節點
-  for (let i = 0; i < keypoints.length; i++) {
-    const pt = keypoints[i];
-    if (!pt || (pt[2] || 1) < 0.2) continue;
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    if (!p) continue;
+    const c = p.c !== undefined ? p.c : (p[2] !== undefined ? p[2] : 1);
+    if (c < 0.2) continue;
+
+    const x = (p.x !== undefined ? p.x : p[0]) * sx;
+    const y = (p.y !== undefined ? p.y : p[1]) * sy;
 
     ctx.beginPath();
-    ctx.arc(pt[0], pt[1], 4, 0, Math.PI * 2);
+    ctx.arc(x, y, 4, 0, Math.PI * 2);
     ctx.fillStyle = (i >= 11) ? "#f43f5e" : "#34d399";
     ctx.fill();
     ctx.strokeStyle = "#ffffff";
     ctx.lineWidth = 1.5;
     ctx.stroke();
-  }
-
-  // 畫布左上方狀態文字
-  if (statusText) {
-    ctx.font = "bold 14px system-ui, sans-serif";
-    ctx.fillStyle = "#38bdf8";
-    ctx.fillText(statusText, 16, 26);
   }
 }
 
@@ -503,51 +512,81 @@ function drawEmptySkeleton(hint = "純骨架偵測畫布") {
 }
 
 // ==========================================
-// 推論結果處理 (共用核心)
+// 推論結果處理 (共用核心，支援後端與展示模式)
 // ==========================================
 function handleInference(d) {
-  if (d.adl_prob !== undefined) {
-    document.getElementById("adlP").textContent = `${Math.round(d.adl_prob * 100)}%`;
+  if (d.error) {
+    console.error("Server error:", d.error);
+    addChat("ai", `⚠️ 伺服器錯誤：${d.error}`);
+    return;
   }
-  if (d.fall_prob !== undefined) {
-    document.getElementById("fallP").textContent = `${Math.round(d.fall_prob * 100)}%`;
+
+  // 1. 即時串流渲染 RGB 畫面
+  if (d.frame_image) {
+    document.getElementById("rgbVideo").style.display = "none";
+    const rgbImg = document.getElementById("rgbImg");
+    rgbImg.style.display = "block";
+    rgbImg.src = d.frame_image;
   }
+
+  // 2. 影片播畢處理
+  if (d.video_finished) {
+    const badge = document.getElementById("statusBadge");
+    badge.textContent = "影片播放完畢";
+    badge.style.background = "#2c7be5";
+    addChat("ai", "影片播放完畢，推論分析完成。");
+  }
+
+  // 3. 純骨架畫面繪製 (支援縮放)
+  if (d.keypoints && d.keypoints.length > 0) {
+    drawSkeleton(d.keypoints, d.connections || SKELETON_EDGES, d.frame_width || 640, d.frame_height || 480);
+  }
+
+  // 4. 指標更新 (相容後端格式與模擬格式)
+  const pFall = d.prediction?.fall_probability ?? (d.fall_prob !== undefined ? d.fall_prob : 0);
+  const pAdl = d.prediction?.adl_probability ?? (d.adl_prob !== undefined ? d.adl_prob : (1 - pFall));
+
+  document.getElementById("fallP").textContent = `${Math.round(pFall * 100)}%`;
+  document.getElementById("adlP").textContent = `${Math.round(pAdl * 100)}%`;
+
   if (d.risk !== undefined) {
     const rEl = document.getElementById("risk");
     rEl.textContent = d.risk;
     rEl.style.color = d.risk === "HIGH" ? "#dc2626" : d.risk === "MED" ? "#d97706" : "#059669";
   }
+
   if (d.ground_time_sec !== undefined) {
-    document.getElementById("ground").textContent = `${d.ground_time_sec.toFixed(1)}s`;
+    document.getElementById("ground").textContent = `${Number(d.ground_time_sec).toFixed(1)}s`;
   }
 
-  if (d.keypoints) {
-    const txt = `${d.label_name || "TRACKING"} (FALL: ${Math.round((d.fall_prob||0)*100)}%)`;
-    drawSkeleton(d.keypoints, txt);
+  if (d.event?.new) {
+    refreshEvents();
   }
 
-  // 跌倒事件觸發 (5秒防重複發送警報保護)
-  if (d.label_name === "FALL" && (d.fall_prob || 0) > 0.6) {
+  // 5. 跌倒警報與 AI 詢問語音
+  const hasVoicePrompt = Boolean(d.voice_prompt);
+  const isDirectFall = d.label_name === "FALL" && (d.fall_prob || 0) > 0.6;
+
+  if (hasVoicePrompt || isDirectFall) {
     const now = Date.now();
-    if (now - lastFallAlarmTimestamp >= 5000) {
+    if (now - lastFallAlarmTimestamp < 5000) {
+      console.log("5秒跌倒警報冷卻中，略過重複語音詢問。");
+    } else {
       lastFallAlarmTimestamp = now;
-      onFallDetected(d);
+      playAlarmSound();
+
+      const promptMsg = d.voice_prompt || "您好！剛才偵測到您疑似跌倒，請問您現在還好嗎？如果您平安無事，請回答『我沒事』；若需要協助，請回答『我需要幫忙』。";
+      addChat("ai", promptMsg);
+      showQuickReplies();
+
+      addEventItem(`🚨 偵測到跌倒 (FALL, 置信度: ${Math.round(pFall * 100)}%)`, "high");
+
+      speak(promptMsg, () => {
+        startListening(30);
+        startNoResponseTimer(30);
+      });
     }
   }
-}
-
-function onFallDetected(d) {
-  playAlarmSound();
-  addEventItem(`🚨 偵測到跌倒 (FALL, 置信度: ${Math.round((d.fall_prob||0)*100)}%)`, "high");
-
-  const msg = "您好！剛才偵測到您疑似跌倒，請問您現在還好嗎？如果您平安無事，請回答『我沒事』；若需要協助，請回答『我需要幫忙』。";
-  addChat("ai", msg);
-  showQuickReplies();
-
-  speak(msg, () => {
-    startListening(30);
-    startNoResponseTimer(30);
-  });
 }
 
 // ==========================================
