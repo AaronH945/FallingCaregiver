@@ -188,8 +188,23 @@ document.getElementById("connectBackendBtn").onclick = async () => {
   badge.textContent = "連線中...";
   badge.style.background = "#d97706";
 
+  // 1. 檢測瀏覽器 Mixed Content (混合內容安全限制)
+  if (location.protocol === "https:" && backendBaseUrl.startsWith("http://")) {
+    const mixedMsg = `⚠️ 瀏覽器安全限制 (Mixed Content 混合內容封鎖)：\n\n您目前正在 HTTPS 安全連線 (GitHub Pages) 瀏覽，現代瀏覽器（Chrome/Edge/Firefox）會主動封鎖連線至非安全的本機 http:// 網址 (${backendBaseUrl})。\n\n✅ 建議解決方式（二選一）：\n1. 【最推薦】直接在瀏覽器網址列開啟本機伺服器：\n   http://127.0.0.1:8000/\n   （同源原生執行，完全不受跨網域安全限制）\n2. 使用 ngrok 等工具為本機伺服器提供 https:// 轉發網址。`;
+    alert(mixedMsg);
+    badge.textContent = "Mixed Content 限制 (請開 127.0.0.1:8000)";
+    badge.style.background = "#b91c1c";
+    isDemoMode = true;
+    return;
+  }
+
+  // 2. 設定 AbortController 超時控制（3.5 秒逾時，絕不卡在「連線中...」）
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 3500);
+
   try {
-    const r = await fetch(`${backendBaseUrl}/api/session`);
+    const r = await fetch(`${backendBaseUrl}/api/session`, { signal: controller.signal });
+    clearTimeout(timeoutId);
     if (!r.ok) throw new Error("HTTP " + r.status);
     sessionId = (await r.json()).session_id;
     isDemoMode = false;
@@ -199,10 +214,14 @@ document.getElementById("connectBackendBtn").onclick = async () => {
     openWS();
     refreshEvents();
     refreshNotifications();
+    refreshAgentStatus();
     addChat("ai", `✅ 已成功連線至自訂後端伺服器 (${backendBaseUrl})！即時監控推論已就緒。`);
     document.getElementById("backendConfigBar").style.display = "none";
   } catch (err) {
-    alert(`無法連線至 ${backendBaseUrl}。\n\n請確認：\n1. 本機後端是否已執行（python app.py 或 start_server.bat）\n2. 伺服器是否正常監聽中。\n\n💡 提示：若瀏覽器安全性策略限制跨網域請求，最推薦直接在網址列開啟本地端：http://127.0.0.1:8000/`);
+    clearTimeout(timeoutId);
+    const isTimeout = err.name === "AbortError";
+    const reason = isTimeout ? "連線逾時（後端未在 3.5 秒內回應）" : (err.message || "連線遭拒");
+    alert(`無法連線至 ${backendBaseUrl} (${reason})。\n\n請確認：\n1. 本機後端是否已啟動（請執行 start_server.bat 或 python app.py）\n2. 伺服器是否正常監聽中（http://127.0.0.1:8000）\n\n💡 提示：最推薦直接在瀏覽器開啟本地端網址：http://127.0.0.1:8000/`);
     badge.textContent = "連線失敗 (維持體驗模式)";
     badge.style.background = "#b91c1c";
     isDemoMode = true;
