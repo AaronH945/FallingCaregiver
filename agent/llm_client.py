@@ -1,0 +1,243 @@
+from __future__ import annotations
+import re
+import json
+import logging
+from abc import ABC, abstractmethod
+from typing import Dict, Any, Optional
+import requests
+
+from agent.schemas import LLMResponse
+from agent.prompt_builder import build_llm_prompt
+
+logger = logging.getLogger(__name__)
+
+class LLMClientError(Exception):
+    """Base exception for LLM client failures (network, auth, timeout, parsing, validation)."""
+    pass
+
+class BaseLLMProvider(ABC):
+    @abstractmethod
+    def complete(self, system_prompt: str, user_prompt: str) -> str:
+        """Sends prompts to the LLM and returns the raw string response."""
+        pass
+
+    @abstractmethod
+    def is_available(self) -> bool:
+        """Checks if the provider is currently reachable/configured."""
+        pass
+
+class OpenAICompatibleProvider(BaseLLMProvider):
+    """
+    Adapter for any OpenAI-compatible API endpoint (OpenAI, DeepSeek, vLLM, Ollama, Groq, etc.).
+    """
+    def __init__(
+        self,
+        api_key: str,
+        model: str = "gpt-4o-mini",
+        base_url: str = "https://api.openai.com/v1",
+        timeout_sec: float = 15.0,
+        temperature: float = 0.2,
+    ):
+        self.api_key = api_key.strip() if api_key else ""
+        self.model = model.strip() if model else "gpt-4o-mini"
+        self.base_url = base_url.rstrip("/") if base_url else "https://api.openai.com/v1"
+        self.timeout_sec = float(timeout_sec)
+        self.temperature = float(temperature)
+
+    def is_available(self) -> bool:
+        return bool(self.api_key)
+
+    def complete(self, system_prompt: str, user_prompt: str) -> str:
+        if not self.api_key:
+            raise LLMClientError("LLM API key is not configured.")
+
+        url = f"{self.base_url}/chat/completions"
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        
+        payload = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "temperature": self.temperature,
+            "response_format": {"type": "json_object"},
+        }
+
+        try:
+            resp = requests.post(url, headers=headers, json=payload, timeout=self.timeout_sec)
+            # If server doesn't support response_format: {"type": "json_object"}, retry without it
+            if resp.status_code == 400 and "response_format" in resp.text:
+                payload.pop("response_format", None)
+                resp = requests.post(url, headers=headers, json=payload, timeout=self.timeout_sec)
+
+            if resp.status_code != 200:
+                raise LLMClientError(f"LLM API returned HTTP {resp.status_code}: {resp.text[:300]}")
+
+            data = resp.json()
+            choices = data.get("choices", [])
+            if not choices:
+                raise LLMClientError("LLM API returned empty choices list.")
+
+            content = choices[0].get("message", {}).get("content", "")
+            if not content:
+                raise LLMClientError("LLM API message content is empty.")
+
+            return content
+
+        except requests.Timeout as e:
+            raise LLMClientError(f"LLM API request timed out after {self.timeout_sec}s: {e}")
+        except requests.ConnectionError as e:
+            raise LLMClientError(f"LLM API connection error: {e}")
+        except requests.RequestException as e:
+            raise LLMClientError(f"LLM API request failed: {e}")
+        except Exception as e:
+            raise LLMClientError(f"Unexpected error communicating with LLM: {e}")
+
+class MockLocalProvider(BaseLLMProvider):
+    """
+    Local mock provider for test suites, offline operation, or testing fallback flows.
+    """
+    def __init__(self, model_name: str = "mock-local-v1"):
+        self.model_name = model_name
+
+    def is_available(self) -> bool:
+        return True
+
+    def complete(self, system_prompt: str, user_prompt: str) -> str:
+        # Extract user message from user_prompt
+        match = re.search(r'User message:\s*\n?"([^"]+)"', user_prompt)
+        text = match.group(1).strip().lower() if match else user_prompt.lower()
+
+        if any(w in text for w in ["痛", "不確定", "能不能", "起不來", "站不起來", "可能"]):
+            intent = "UNCERTAIN" if ("應該" in text or "自己起來" in text or "不確定" in text) else "HELP"
+            reply = "了解，請您放慢動作不要勉強移動，我會持續在旁守護監控。" if intent == "UNCERTAIN" else "收到您的求助，已即刻為您啟動通報流程！"
+            summary = "使用者反映身體有痛感，表示可能可以自行起身或不確定是否需要協助。"
+        elif any(w in text for w in ["沒事", "不用", "很好", "撿筆", "撿東西", "ok"]):
+            intent = "SAFE"
+            reply = "收到，很高興知道您平安無礙。我會持續維持日常監控。"
+            summary = "使用者確認目前安全無大礙。"
+        elif any(w in text for w in ["救命", "幫我", "求救", "叫救護車", "受傷"]):
+            intent = "HELP"
+            reply = "收到求助通知，請保持冷靜切勿勉強移動，正在為您安排通報協助！"
+            summary = "使用者主動提出求助請求。"
+        elif any(w in text for w in ["狀況", "機率", "風險", "現在"]):
+            intent = "INFO"
+            reply = "目前系統維持智慧監控中，請參考面板上的跌倒機率與風險指標。"
+            summary = "使用者詢問當前系統與事件狀態。"
+        else:
+            intent = "UNKNOWN"
+            reply = "我有聽到您的發言，但無法完全確認您的狀態。請問您目前還好嗎？"
+            summary = "語意模糊或一般對話，需要進一步確認。"
+
+        return json.dumps({
+            "intent": intent,
+            "reply": reply,
+            "summary": summary,
+            "confidence": 0.95
+        }, ensure_ascii=False)
+
+
+class LLMClient:
+    """
+    Generic LLM client using an adapter/provider pattern.
+    Responsible ONLY for analyzing Fall Event Context + user message,
+    returning structured, validated LLMResponse.
+    Does NOT make safety decisions or trigger notifications.
+    """
+    def __init__(
+        self,
+        provider: Optional[BaseLLMProvider] = None,
+        enabled: bool = True,
+        provider_name: str = "openai",
+        model_name: str = "gpt-4o-mini",
+        base_url: str = "https://api.openai.com/v1",
+        api_key: str = "",
+        timeout_sec: float = 15.0,
+        temperature: float = 0.2,
+    ):
+        self.enabled = enabled
+        self.provider_name = provider_name.lower().strip()
+        self.model_name = model_name
+        self.base_url = base_url
+        self.last_error: Optional[str] = None
+
+        if provider is not None:
+            self.provider = provider
+        elif not self.enabled:
+            self.provider = None
+        elif self.provider_name in {"mock", "local"}:
+            self.provider = MockLocalProvider(model_name=self.model_name)
+        else:
+            # Default to OpenAI-compatible provider
+            self.provider = OpenAICompatibleProvider(
+                api_key=api_key,
+                model=self.model_name,
+                base_url=self.base_url,
+                timeout_sec=timeout_sec,
+                temperature=temperature,
+            )
+
+    @property
+    def status(self) -> str:
+        """Returns Connected, Disabled, Error, or Offline."""
+        if not self.enabled:
+            return "Disabled"
+        if self.last_error:
+            return "Error"
+        if self.provider is None or not self.provider.is_available():
+            return "Offline"
+        return "Connected"
+
+    def analyze_event(
+        self,
+        event_context: Dict[str, Any],
+        user_message: str
+    ) -> LLMResponse:
+        """
+        Analyzes the Fall Event Context and user message using the configured LLM provider.
+        Returns a validated LLMResponse object.
+        Raises LLMClientError on any failure.
+        """
+        if not self.enabled:
+            raise LLMClientError("LLM client is disabled by configuration.")
+
+        if self.provider is None or not self.provider.is_available():
+            raise LLMClientError(f"LLM provider '{self.provider_name}' is not configured or offline.")
+
+        system_prompt, user_prompt = build_llm_prompt(event_context, user_message)
+
+        try:
+            raw_text = self.provider.complete(system_prompt, user_prompt)
+            parsed_json = self._extract_json(raw_text)
+            response = LLMResponse.model_validate(parsed_json)
+            self.last_error = None
+            return response
+        except LLMClientError as e:
+            self.last_error = str(e)
+            logger.error(f"[LLMClient] Provider completion error: {e}")
+            raise
+        except Exception as e:
+            self.last_error = f"Validation or parse error: {e}"
+            logger.error(f"[LLMClient] Response validation error: {e}")
+            raise LLMClientError(f"Invalid LLM response format: {e}") from e
+
+    @staticmethod
+    def _extract_json(text: str) -> Dict[str, Any]:
+        """Extracts JSON dictionary even if enclosed in markdown code fences."""
+        cleaned = text.strip()
+        # Remove ```json ... ``` or ``` ... ```
+        fence_match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned, re.DOTALL)
+        if fence_match:
+            cleaned = fence_match.group(1).strip()
+        else:
+            # Look for the first '{' and last '}'
+            start = cleaned.find("{")
+            end = cleaned.rfind("}")
+            if start != -1 and end != -1 and end > start:
+                cleaned = cleaned[start:end+1]
+
+        return json.loads(cleaned)

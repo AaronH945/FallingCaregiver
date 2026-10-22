@@ -19,7 +19,10 @@ from uagf_adapter import UAGFAdapter
 from event_store import EventStore
 from notifier import DemoNotifier
 from session_manager import SessionManager
-from agent_service import AgentService
+from config import settings
+from agent.llm_client import LLMClient
+from agent.policy_engine import PolicyEngine
+from agent.fall_response_agent import FallResponseAgent
 
 active_websockets: Dict[str, WebSocket] = {}
 video_tasks: Dict[str, asyncio.Task] = {}
@@ -50,8 +53,21 @@ sessions = SessionManager(
     store,
     notifier
 )
-agent = AgentService(
-    sessions
+
+llm_client = LLMClient(
+    enabled=settings.llm_enabled,
+    provider_name=settings.llm_provider,
+    model_name=settings.llm_model,
+    base_url=settings.llm_base_url,
+    api_key=settings.llm_api_key,
+    timeout_sec=settings.llm_timeout_sec,
+    temperature=settings.llm_temperature,
+)
+policy_engine = PolicyEngine(notifier)
+fall_response_agent = FallResponseAgent(
+    llm_client=llm_client,
+    policy_engine=policy_engine,
+    store=store,
 )
 
 app.mount(
@@ -59,6 +75,7 @@ app.mount(
     StaticFiles(directory=STATIC_DIR),
     name="static"
 )
+
 
 class ChatRequest(BaseModel):
     session_id: str
@@ -97,32 +114,83 @@ class RespondRequest(BaseModel):
     session_id: str
     status: str
 
+@app.get("/api/agent-status")
+def get_agent_status(session_id: Optional[str] = None):
+    status = fall_response_agent.last_status.model_dump()
+    if session_id:
+        s = sessions.get(session_id)
+        status["state"] = s.current_state
+        status["risk"] = s.risk
+        if s.previous_intent:
+            status["last_intent"] = s.previous_intent
+        if s.previous_intent_source:
+            status["last_intent_source"] = s.previous_intent_source
+    return status
+
 @app.post("/api/chat")
 def chat(
     req: ChatRequest
 ):
-    return agent.chat(
-        req.session_id,
-        req.text
+    context = sessions.get_event_context(req.session_id)
+    resp = fall_response_agent.handle_user_message(
+        session_id=req.session_id,
+        user_message=req.text,
+        event_context=context
     )
+    s = sessions.get(req.session_id)
+    s.risk = resp.risk
+    s.latest_summary = resp.message
+    s.voice_answered = True
+    s.previous_intent = resp.intent
+    s.previous_intent_source = resp.intent_source
+    s.current_state = resp.state
+    if resp.state == "POST_FALL_MONITOR" and resp.intent == "SAFE":
+        s.active_fall = False
+    elif resp.state == "EMERGENCY":
+        s.active_fall = True
+
+    return resp.model_dump()
 
 @app.post("/api/respond")
 def respond_endpoint(
     req: RespondRequest
 ):
     text = "我沒事" if req.status in {"ok", "safe"} else "我需要幫忙"
-    return agent.chat(
-        req.session_id,
-        text
-    )
+    return chat(ChatRequest(session_id=req.session_id, text=text))
 
 @app.post("/api/no-response/{session_id}")
 def no_response(
     session_id: str
 ):
-    return sessions.no_response(
-        session_id
+    s = sessions.get(session_id)
+    if s.voice_answered:
+        return {
+            "message": "已收到語音回覆，不需要升級通知。",
+            "notifications": [],
+            "recovered": True,
+            "risk": s.risk,
+            "state": s.current_state,
+            "intent": "SAFE",
+            "intent_source": "RULE",
+        }
+
+    context = sessions.get_event_context(session_id)
+    resp = fall_response_agent.handle_no_response(
+        session_id=session_id,
+        event_context=context
     )
+    s.risk = resp.risk
+    s.latest_summary = resp.message
+    s.current_state = resp.state
+    s.previous_intent = resp.intent
+    s.previous_intent_source = resp.intent_source
+    if resp.state == "MONITORING":
+        s.active_fall = False
+
+    out = resp.model_dump()
+    out["recovered"] = (resp.state != "EMERGENCY")
+    return out
+
 
 @app.get("/api/notifications")
 def get_all_notifications(limit: int = 50):

@@ -80,6 +80,76 @@ async function init() {
   initDemoMode();
 }
 
+async function refreshAgentStatus() {
+  if (isDemoMode) {
+    updateAgentStatusUI({
+      llm_status: "Connected",
+      provider: "OpenAI-compatible",
+      model: "gpt-4o-mini",
+      last_intent: "IDLE",
+      last_intent_source: "SYSTEM",
+      state: "IDLE",
+      risk: "LOW"
+    });
+    return;
+  }
+  try {
+    const res = await fetch(`${backendBaseUrl}/api/agent-status?session_id=${sessionId}`);
+    const data = await res.json();
+    updateAgentStatusUI(data);
+  } catch (err) {
+    console.warn("Failed to fetch agent status:", err);
+  }
+}
+
+function updateAgentStatusUI(data) {
+  if (!data) return;
+
+  const llmStatusEl = document.getElementById("agentLlmStatus");
+  if (llmStatusEl && data.llm_status) {
+    const status = data.llm_status;
+    llmStatusEl.textContent = status;
+    llmStatusEl.className = `statusBadge ${status.toLowerCase()}`;
+  }
+
+  const provEl = document.getElementById("agentProvider");
+  if (provEl && data.provider) provEl.textContent = data.provider;
+
+  const modelEl = document.getElementById("agentModel");
+  if (modelEl && data.model) modelEl.textContent = data.model;
+
+  const intentEl = document.getElementById("agentIntent");
+  if (intentEl && data.last_intent) {
+    intentEl.textContent = data.last_intent;
+    intentEl.className = `statusTag ${data.last_intent.toLowerCase()}`;
+  }
+
+  const sourceEl = document.getElementById("agentIntentSource");
+  if (sourceEl) {
+    if (data.last_intent_source) {
+      sourceEl.textContent = data.last_intent_source;
+      sourceEl.style.display = "inline-block";
+    } else {
+      sourceEl.style.display = "none";
+    }
+  }
+
+  const stateEl = document.getElementById("agentState");
+  if (stateEl && data.state) stateEl.textContent = data.state;
+
+  const riskEl = document.getElementById("agentRiskLevel");
+  if (riskEl && data.risk) {
+    riskEl.textContent = data.risk;
+    if (data.risk === "HIGH" || data.risk === "EMERGENCY") {
+      riskEl.style.color = "#ef4444";
+    } else if (data.risk === "MEDIUM") {
+      riskEl.style.color = "#f59e0b";
+    } else {
+      riskEl.style.color = "#10b981";
+    }
+  }
+}
+
 function initDemoMode() {
   isDemoMode = true;
   sessionId = "DEMO-" + Math.random().toString(36).substring(2, 7).toUpperCase();
@@ -89,6 +159,8 @@ function initDemoMode() {
 
   drawEmptySkeleton("純骨架偵測畫布 (點擊上方「模擬跌倒」體驗)");
 
+  refreshAgentStatus();
+
   addChat(
     "ai",
     "👋 歡迎來到 UP-Fall & Le2i UAGF 智慧跌倒監控 AI Agent（GitHub Pages 線上展示版）！\n\n您可以點擊上方的「💥 模擬跌倒情境」或「🚶 模擬正常步行」體驗即時骨架分析與語音守護流程；亦可點擊「⚙️ 連接後端伺服器」連線至您本機的 FastAPI 推論引擎！"
@@ -96,6 +168,7 @@ function initDemoMode() {
 }
 
 init();
+
 
 // ==========================================
 // 後端連線切換邏輯
@@ -861,6 +934,13 @@ async function sendChat(text) {
   if (isDemoMode) {
     // 線上體驗模式下的本機輕量語意分析
     const res = demoNLU(text);
+    updateAgentStatusUI({
+      last_intent: res.intent,
+      last_intent_source: "RULE",
+      state: (res.intent === "HELP" ? "EMERGENCY" : "POST_FALL_MONITOR"),
+      risk: (res.intent === "HELP" ? "HIGH" : "LOW"),
+    });
+
     if (res.message) addChat("ai", res.message);
 
     if (res.intent === "HELP") {
@@ -894,9 +974,18 @@ async function sendChat(text) {
       body: JSON.stringify({ session_id: sessionId, text })
     });
     const d = await r.json();
+
+    updateAgentStatusUI({
+      last_intent: d.intent,
+      last_intent_source: d.intent_source,
+      state: d.state,
+      risk: d.risk,
+    });
+
     if (d.message) {
       addChat("ai", d.message);
     }
+
 
     const isEmergency = d.intent === "HELP" || (d.notifications && d.notifications.length > 0);
     const shouldListen = d.listen === true || d.intent === "INFO" || (d.message && d.message.includes("具體情況"));

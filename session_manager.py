@@ -27,6 +27,10 @@ class SessionState:
     presence_streak: int = 0
     absence_streak: int = 0
     entering_mode: bool = False
+    event_id: Optional[str] = None
+    current_state: str = "IDLE"
+    previous_intent: Optional[str] = None
+    previous_intent_source: Optional[str] = None
 
 class SessionManager:
     def __init__(
@@ -47,6 +51,88 @@ class SessionManager:
                 frames=deque(maxlen=maxlen)
             )
         return self.sessions[session_id]
+
+    def get_event_context(self, session_id: str) -> dict:
+        """
+        Builds the structured Fall Event Context sent to FallResponseAgent and LLM.
+        Note: Does NOT include raw video or raw skeleton arrays.
+        """
+        s = self.get(session_id)
+        now = monotonic()
+
+        ground_time = 0.0
+        if s.active_fall and s.fall_started_at is not None:
+            ground_time = max(0.0, now - s.fall_started_at)
+
+        pred = s.latest_prediction or {}
+        fall_p = float(pred.get("fall_probability", 0.0))
+        adl_p = float(pred.get("adl_probability", 1.0 - fall_p))
+        threshold = float(settings.fall_threshold or pred.get("decision_threshold", 0.70))
+
+        # Determine semantic state
+        if s.risk in {"HIGH", "EMERGENCY"} and s.active_fall and (ground_time >= 25.0 or s.risk == "EMERGENCY"):
+            state = "EMERGENCY"
+        elif s.active_fall:
+            state = "POST_FALL_MONITOR" if s.voice_answered else "VOICE_CHECK"
+        elif len(s.frames) > 0:
+            state = "MONITORING"
+        else:
+            state = "IDLE"
+        s.current_state = state
+
+        movement_level = self._compute_movement_level(s)
+        recovery_detected = bool(self._is_posture_upright(s))
+
+        return {
+            "event_id": s.event_id or f"EVT_{session_id[:6]}",
+            "session_id": session_id,
+            "state": state,
+            "detection": {
+                "model": "UAGF",
+                "dataset": "Le2i",
+                "adl_probability": round(adl_p, 4),
+                "fall_probability": round(fall_p, 4),
+                "decision_threshold": round(threshold, 2),
+            },
+            "monitoring": {
+                "ground_duration_sec": round(ground_time, 1),
+                "movement_level": movement_level,
+                "recovery_detected": recovery_detected,
+            },
+            "risk": {
+                "level": s.risk,
+            },
+            "voice": {
+                "previous_intent": s.previous_intent,
+            },
+        }
+
+    @staticmethod
+    def _compute_movement_level(s: SessionState) -> str:
+        """Computes recent movement level (LOW, MEDIUM, HIGH) from keypoint displacements."""
+        if len(s.frames) < 3:
+            return "LOW"
+        recent = list(s.frames)[-5:]
+        displacements = []
+        for i in range(1, len(recent)):
+            p1, p2 = recent[i-1], recent[i]
+            if not isinstance(p1, np.ndarray) or not isinstance(p2, np.ndarray):
+                continue
+            if p1.shape == (17, 3) and p2.shape == (17, 3):
+                vis = (p1[:, 2] > 0.2) & (p2[:, 2] > 0.2)
+                if vis.sum() >= 4:
+                    diff = np.linalg.norm(p2[vis, :2] - p1[vis, :2], axis=1)
+                    displacements.append(float(diff.mean()))
+
+        if not displacements:
+            return "LOW"
+        avg_disp = sum(displacements) / len(displacements)
+        if avg_disp < 0.015:
+            return "LOW"
+        elif avg_disp < 0.05:
+            return "MEDIUM"
+        return "HIGH"
+
 
     def add_pose(self, session_id: str, pose: np.ndarray) -> dict:
         s = self.get(session_id)
@@ -178,6 +264,8 @@ class SessionManager:
                     s.last_fall_alert_time = now
                     s.voice_answered = False
                     s.risk = self._risk(p, 0.0)
+                    s.event_id = f"FALL_{int(now * 1000) % 100000:05d}"
+                    s.current_state = "VOICE_CHECK"
 
                     event_id = self.store.add(
                         session_id=session_id,

@@ -14,6 +14,12 @@ def _optional_float(name: str):
     value = os.getenv(name, "").strip()
     return float(value) if value else None
 
+def _bool_env(name: str, default: bool = False) -> bool:
+    v = os.getenv(name, "").strip().lower()
+    if not v:
+        return default
+    return v in {"true", "1", "yes", "on"}
+
 @dataclass(frozen=True)
 class Settings:
     pose_engine: str = os.getenv("POSE_ENGINE", "mmpose").strip().lower()
@@ -50,4 +56,16 @@ class Settings:
 
     voice_timeout_sec: int = int(os.getenv("VOICE_TIMEOUT_SEC", "30"))
 
+    # -----------------------------
+    # LLM Agent Configuration
+    # -----------------------------
+    llm_enabled: bool = _bool_env("LLM_ENABLED", True)
+    llm_provider: str = os.getenv("LLM_PROVIDER", "openai").strip().lower()
+    llm_api_key: str = os.getenv("LLM_API_KEY", "").strip()
+    llm_model: str = os.getenv("LLM_MODEL", "gpt-4o-mini").strip()
+    llm_base_url: str = os.getenv("LLM_BASE_URL", "https://api.openai.com/v1").strip()
+    llm_timeout_sec: float = float(os.getenv("LLM_TIMEOUT_SEC", "15"))
+    llm_temperature: float = float(os.getenv("LLM_TEMPERATURE", "0.2"))
+
 settings = Settings()
+

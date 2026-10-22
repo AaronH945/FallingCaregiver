@@ -22,6 +22,7 @@ async function init() {
   openWS();
   refreshEvents();
   refreshNotifications();
+  refreshAgentStatus();
 
   addChat(
     "ai",
@@ -29,7 +30,67 @@ async function init() {
   );
 }
 
+async function refreshAgentStatus() {
+  if (!sessionId) return;
+  try {
+    const res = await fetch(`/api/agent-status?session_id=${sessionId}`);
+    const data = await res.json();
+    updateAgentStatusUI(data);
+  } catch (err) {
+    console.warn("Failed to fetch agent status:", err);
+  }
+}
+
+function updateAgentStatusUI(data) {
+  if (!data) return;
+
+  const llmStatusEl = document.getElementById("agentLlmStatus");
+  if (llmStatusEl && data.llm_status) {
+    const status = data.llm_status;
+    llmStatusEl.textContent = status;
+    llmStatusEl.className = `statusBadge ${status.toLowerCase()}`;
+  }
+
+  const provEl = document.getElementById("agentProvider");
+  if (provEl && data.provider) provEl.textContent = data.provider;
+
+  const modelEl = document.getElementById("agentModel");
+  if (modelEl && data.model) modelEl.textContent = data.model;
+
+  const intentEl = document.getElementById("agentIntent");
+  if (intentEl && data.last_intent) {
+    intentEl.textContent = data.last_intent;
+    intentEl.className = `statusTag ${data.last_intent.toLowerCase()}`;
+  }
+
+  const sourceEl = document.getElementById("agentIntentSource");
+  if (sourceEl) {
+    if (data.last_intent_source) {
+      sourceEl.textContent = data.last_intent_source;
+      sourceEl.style.display = "inline-block";
+    } else {
+      sourceEl.style.display = "none";
+    }
+  }
+
+  const stateEl = document.getElementById("agentState");
+  if (stateEl && data.state) stateEl.textContent = data.state;
+
+  const riskEl = document.getElementById("agentRiskLevel");
+  if (riskEl && data.risk) {
+    riskEl.textContent = data.risk;
+    if (data.risk === "HIGH" || data.risk === "EMERGENCY") {
+      riskEl.style.color = "#ef4444";
+    } else if (data.risk === "MEDIUM") {
+      riskEl.style.color = "#f59e0b";
+    } else {
+      riskEl.style.color = "#10b981";
+    }
+  }
+}
+
 init();
+
 
 function openWS() {
   const proto =
@@ -546,10 +607,20 @@ async function sendChat(
   const d =
     await r.json();
 
+  updateAgentStatusUI({
+    last_intent: d.intent,
+    last_intent_source: d.intent_source,
+    state: d.state,
+    risk: d.risk,
+  });
+
   addChat(
     "ai",
     d.message
   );
+  refreshEvents();
+  refreshNotifications();
+
 
   const isEmergency =
     d.intent === "HELP" ||
@@ -1030,6 +1101,13 @@ function startNoResponseTimer(seconds = 30) {
       );
       const d = await r.json();
 
+      updateAgentStatusUI({
+        last_intent: "NO_RESPONSE",
+        last_intent_source: "TIMEOUT",
+        state: d.state || (d.recovered ? "MONITORING" : "EMERGENCY"),
+        risk: d.risk || (d.recovered ? "LOW" : "HIGH"),
+      });
+
       addChat("ai", d.message);
 
       const isEmergency =
@@ -1048,6 +1126,7 @@ function startNoResponseTimer(seconds = 30) {
       if (riskEl) {
         riskEl.textContent = d.recovered ? "LOW" : "HIGH";
       }
+
 
       renderNotifications(d.notifications || []);
       refreshEvents();
