@@ -78,6 +78,10 @@ def create_session():
         "session_id": sid
     }
 
+@app.get("/api/events")
+def get_all_events(limit: int = 50):
+    return store.list(limit=limit)
+
 @app.get("/api/events/{session_id}")
 def get_events(
     session_id: str
@@ -106,6 +110,10 @@ def no_response(
         session_id
     )
 
+@app.get("/api/notifications")
+def get_all_notifications(limit: int = 50):
+    return notifier.history[-limit:]
+
 @app.get("/api/notifications/{session_id}")
 def notifications(
     session_id: str
@@ -130,7 +138,21 @@ async def infer_ws(
 
     try:
         while True:
-            data = await websocket.receive_bytes()
+            msg = await websocket.receive()
+            if "bytes" in msg and msg["bytes"]:
+                data = msg["bytes"]
+            elif "text" in msg and msg["text"]:
+                import json
+                try:
+                    payload = json.loads(msg["text"])
+                    b64_str = payload.get("image", "")
+                    if b64_str.startswith("data:image"):
+                        b64_str = b64_str.split(",")[1]
+                    data = base64.b64decode(b64_str)
+                except Exception:
+                    continue
+            else:
+                continue
 
             jpg = np.frombuffer(
                 data,
