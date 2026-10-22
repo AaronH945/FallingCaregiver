@@ -27,8 +27,18 @@ video_tasks: Dict[str, asyncio.Task] = {}
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
+from fastapi.middleware.cors import CORSMiddleware
+
 app = FastAPI(
     title="UP-Fall UAGF Web AI Agent"
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 pose_engine = PoseEngine()
@@ -248,3 +258,13 @@ def stop_video(session_id: str):
     if session_id in video_tasks and not video_tasks[session_id].done():
         video_tasks[session_id].cancel()
     return {"status": "stopped"}
+
+
+if __name__ == "__main__":
+    import uvicorn
+    print("=" * 60)
+    print("Starting UP-Fall & Le2i UAGF Web Agent Server...")
+    print("Access locally: http://127.0.0.1:8000")
+    print("=" * 60)
+    uvicorn.run("app:app", host="127.0.0.1", port=8000, reload=True)
+
