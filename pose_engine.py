@@ -1,7 +1,10 @@
-
 from __future__ import annotations
+import os
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 import numpy as np
+import torch
 from config import settings
 
 COCO17_CONNECTIONS = [
@@ -17,37 +20,149 @@ class PoseResult:
     display_points: list
     detected: bool
 
-class PoseEngine:
+def _empty_result() -> PoseResult:
+    return PoseResult(
+        np.zeros((17, 3), dtype=np.float32),
+        [{"x": 0.0, "y": 0.0, "c": 0.0} for _ in range(17)],
+        False,
+    )
+
+class MMPoseEngine:
     """
-    Default Web demo pose extractor.
-
-    IMPORTANT:
-    This class is only correct if the UP-Fall UAGF model was trained with the
-    SAME joint topology/order and compatible coordinate preprocessing.
-
-    If the original UP-Fall project uses MMPose or another skeleton format,
-    replace this file or add a conversion layer so that Web input matches the
-    original training pipeline exactly.
+    Original MMPose HRNet-W48 pose extractor matching the UP-Fall & Le2i UAGF training pipeline.
+    Uses RTMDet-tiny for person bounding box detection and HRNet-W48 for COCO-17 keypoint estimation.
     """
 
-    def __init__(self):
+    def __init__(
+        self,
+        config_path: str,
+        checkpoint_path: str,
+        det_model: str = "rtmdet_tiny_8xb32-300e_coco",
+        det_threshold: float = 0.3,
+        kpt_threshold: float = 0.2
+    ):
+        self.device = "cuda:0" if torch.cuda.is_available() else "cpu"
+        self.det_threshold = det_threshold
+        self.kpt_threshold = kpt_threshold
+
+        # Ensure compatibility on Windows without C++ compiled MMCV extension ops
+        try:
+            import mmcv.utils.ext_loader as el
+            el.load_ext = lambda n, f: type("MockExt", (), {fn: (lambda *a, **kw: None) for fn in f})()
+
+            import torchvision.ops as tv_ops
+            import mmcv.ops.nms as mmcv_nms
+            import mmcv.ops
+
+            def fixed_batched_nms(boxes, scores, idxs, nms_cfg, class_agnostic=False):
+                iou_threshold = nms_cfg.get("iou_threshold", 0.5)
+                keep = tv_ops.batched_nms(boxes, scores, idxs, float(iou_threshold))
+                dets = torch.cat([boxes[keep], scores[keep].unsqueeze(1)], dim=1)
+                return dets, keep
+
+            mmcv_nms.batched_nms = fixed_batched_nms
+            mmcv.ops.batched_nms = fixed_batched_nms
+        except Exception as err:
+            print(f"[MMPoseEngine] Note on mmcv compatibility patch: {err}")
+
+        from mmengine.registry import init_default_scope
+        from mmdet.apis import DetInferencer
+        from mmpose.apis import init_model
+
+        cfg = Path(config_path)
+        ckpt = Path(checkpoint_path)
+        if not cfg.is_file():
+            raise FileNotFoundError(f"MMPose config not found at: {config_path}")
+        if not ckpt.is_file():
+            raise FileNotFoundError(f"MMPose checkpoint not found at: {checkpoint_path}")
+
+        print(f"[MMPoseEngine] Initializing MMPose HRNet-W48 ({cfg.name}) on {self.device}...")
+        self.pose_model = init_model(str(cfg), str(ckpt), device=self.device)
+
+        print(f"[MMPoseEngine] Initializing RTMDet person detector ({det_model}) on {self.device}...")
+        self.detector = DetInferencer(model=det_model, device=self.device, show_progress=False)
+        print("[MMPoseEngine] MMPose + RTMDet successfully initialized and ready.")
+
+    def infer(self, frame_bgr: np.ndarray) -> PoseResult:
+        from mmengine.registry import init_default_scope
+        from mmpose.apis import inference_topdown
+
+        h, w = frame_bgr.shape[:2]
+
+        # 1. Person Detection with RTMDet
+        init_default_scope("mmdet")
+        pred = self.detector(frame_bgr, return_vis=False)["predictions"][0]
+
+        boxes = np.asarray(pred["bboxes"], dtype=np.float32).reshape(-1, 4)
+        scores = np.asarray(pred["scores"], dtype=np.float32)
+        labels = np.asarray(pred["labels"])
+
+        # Label 0 is 'person' in COCO
+        keep = (labels == 0) & (scores >= self.det_threshold) & np.isfinite(boxes).all(axis=1)
+        boxes, scores = boxes[keep], scores[keep]
+
+        if not len(boxes):
+            return _empty_result()
+
+        # Primary person selection by box area & score (matching extract_skeletons_mmpose.ipynb)
+        area = np.maximum(boxes[:, 2] - boxes[:, 0], 0) * np.maximum(boxes[:, 3] - boxes[:, 1], 0)
+        rank = 0.7 * area / max(float(area.max()), 1.0) + 0.3 * scores
+        i = int(rank.argmax())
+        chosen_box = boxes[i:i+1]
+
+        # 2. Top-down Keypoint Estimation with HRNet-W48
+        init_default_scope("mmpose")
+        samples = inference_topdown(self.pose_model, frame_bgr, bboxes=chosen_box, bbox_format="xyxy")
+        if not samples or len(samples) == 0:
+            return _empty_result()
+
+        instances = samples[0].pred_instances.cpu().numpy()
+        if not hasattr(instances, "keypoints") or len(instances.keypoints) == 0:
+            return _empty_result()
+
+        xy = np.asarray(instances.keypoints[0], dtype=np.float32).reshape(17, 2)
+        confidence = np.asarray(instances.keypoint_scores[0], dtype=np.float32).reshape(17)
+
+        valid = np.isfinite(xy).all(axis=1) & np.isfinite(confidence) & (confidence >= self.kpt_threshold)
+
+        norm = np.zeros((17, 3), dtype=np.float32)
+        norm[valid, 0] = np.clip(xy[valid, 0] / max(w, 1), 0.0, 1.0)
+        norm[valid, 1] = np.clip(xy[valid, 1] / max(h, 1), 0.0, 1.0)
+        norm[valid, 2] = np.clip(confidence[valid], 0.0, 1.0)
+
+        display = [
+            {"x": float(x), "y": float(y), "c": float(c)}
+            for (x, y), c in zip(xy, confidence)
+        ]
+
+        return PoseResult(norm, display, True)
+
+class YOLOPoseEngine:
+    """
+    Lightweight YOLO pose extractor fallback.
+    """
+
+    def __init__(self, model_path: str, conf: float = 0.35):
         from ultralytics import YOLO
-        self.model = YOLO(settings.pose_model)
+        print(f"[YOLOPoseEngine] Loading YOLO pose model from {model_path}...")
+        self.model = YOLO(model_path)
+        self.conf = conf
+        print("[YOLOPoseEngine] YOLO pose model ready.")
 
     def infer(self, frame_bgr: np.ndarray) -> PoseResult:
         h, w = frame_bgr.shape[:2]
         results = self.model.predict(
             source=frame_bgr,
             verbose=False,
-            conf=settings.pose_conf,
+            conf=self.conf,
             imgsz=640,
         )
         if not results or results[0].keypoints is None:
-            return self._empty()
+            return _empty_result()
 
         kp = results[0].keypoints
         if kp.xy is None or len(kp.xy) == 0:
-            return self._empty()
+            return _empty_result()
 
         xy = kp.xy.detach().cpu().numpy()
 
@@ -56,14 +171,10 @@ class PoseEngine:
         else:
             conf = np.ones(xy.shape[:2], dtype=np.float32)
 
-        # Single-person MVP:
-        # choose the person with the highest mean keypoint confidence.
         person_idx = int(np.argmax(conf.mean(axis=1)))
         pxy = xy[person_idx]
         pc = conf[person_idx]
 
-        # This normalized representation is for the Web scaffold only.
-        # The UAGF adapter MUST still run the original UP-Fall preprocessing.
         norm = np.zeros((17, 3), dtype=np.float32)
         norm[:, 0] = pxy[:, 0] / max(w, 1)
         norm[:, 1] = pxy[:, 1] / max(h, 1)
@@ -76,9 +187,32 @@ class PoseEngine:
 
         return PoseResult(norm, display, True)
 
-    def _empty(self) -> PoseResult:
-        return PoseResult(
-            np.zeros((17, 3), dtype=np.float32),
-            [{"x": 0.0, "y": 0.0, "c": 0.0} for _ in range(17)],
-            False,
-        )
+class PoseEngine:
+    """
+    Unified Pose Engine.
+    Defaults to MMPose HRNet-W48 (the original training pipeline extractor).
+    Supports fallback to YOLO if requested or if MMPose is unavailable.
+    """
+
+    def __init__(self):
+        engine_type = settings.pose_engine.lower()
+        self.engine = None
+
+        if engine_type == "mmpose":
+            try:
+                self.engine = MMPoseEngine(
+                    config_path=settings.pose_config,
+                    checkpoint_path=settings.pose_checkpoint,
+                    det_model=settings.pose_det_model,
+                    det_threshold=settings.pose_det_conf,
+                    kpt_threshold=settings.pose_kpt_conf
+                )
+            except Exception as e:
+                print(f"[PoseEngine] WARNING: Failed to initialize MMPose engine: {e}")
+                print("[PoseEngine] Falling back to YOLO-Pose engine...")
+                self.engine = YOLOPoseEngine(settings.pose_model, settings.pose_conf)
+        else:
+            self.engine = YOLOPoseEngine(settings.pose_model, settings.pose_conf)
+
+    def infer(self, frame_bgr: np.ndarray) -> PoseResult:
+        return self.engine.infer(frame_bgr)
