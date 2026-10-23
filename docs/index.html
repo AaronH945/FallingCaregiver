@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>UP-Fall UAGF 智慧跌倒監控 AI Agent</title>
+  <link rel="stylesheet" href="./styles.css?v=20261021_pages"/>
+</head>
+<body>
+<header>
+  <div>
+    <h1>UP-Fall UAGF 智慧跌倒監控 AI Agent</h1>
+    <div class="subtitle">Le2i / UP-Fall · 2D Skeleton · Real-time Fall Detection · Voice AI Caregiver</div>
+  </div>
+  <div class="headerRight">
+    <div class="badge" id="statusBadge">體驗展示模式</div>
+  </div>
+</header>
+
+<main>
+  <!-- GitHub Pages 專屬展示提示列 -->
+  <div class="demoBanner" id="demoBanner">
+    <span>
+      🌟 <b>GitHub Pages 線上展示版</b>：您目前在線上頁面。若已在電腦執行後端，請點擊右側按鈕開啟本機版以使用即時 AI 與 Webcam 監控！
+    </span>
+    <div style="display:flex; gap:8px; align-items:center;">
+      <a href="http://127.0.0.1:8000/" target="_blank" style="display:inline-flex; align-items:center; padding:7px 16px; background:#2563eb; color:#ffffff; border-radius:8px; text-decoration:none; font-size:13px; font-weight:700; box-shadow:0 2px 6px rgba(37,99,235,0.4);">🚀 開啟本機完整版 (推薦)</a>
+      <button id="toggleBackendConfig">⚙️ 遠端連線設定</button>
+    </div>
+  </div>
+
+  <!-- 後端連線設定（可折疊） -->
+  <div class="backendConfigBar" id="backendConfigBar">
+    <label for="backendUrlInput"><b>後端伺服器網址 (FastAPI / WebSocket)：</b></label>
+    <input id="backendUrlInput" type="text" placeholder="例如：http://127.0.0.1:8000" value="http://127.0.0.1:8000"/>
+    <button id="connectBackendBtn">連線</button>
+    <button id="resetDemoBtn" style="background:#64748b;">回到展示模式</button>
+    <div style="font-size:12px; color:#94a3b8; width:100%; margin-top:4px;">
+      💡 若後端在同一台電腦上執行，請直接點擊 <a href="http://127.0.0.1:8000/" target="_blank" style="color:#38bdf8; text-decoration:underline; font-weight:700;">開啟 http://127.0.0.1:8000/</a>（原生同源連線，不受瀏覽器 Mixed Content 限制）。
+    </div>
+  </div>
+
+  <section class="controls card">
+    <div class="btnGroup">
+      <button id="startCam">📷 使用 Webcam</button>
+
+      <button id="uploadBtn" type="button" class="fileBtn">
+        🎞️ 上傳影片
+      </button>
+      <input
+        id="videoFile"
+        type="file"
+        accept="video/*,.mp4,.avi,.mkv,.mov,.wmv,.flv,.webm"
+        style="display:none;"
+      />
+
+      <button id="stopBtn" style="background:#475569;">
+        ⏹ 停止
+      </button>
+
+      <!-- 線上情境模擬按鈕 -->
+      <button id="demoFallBtn" class="btnFall">
+        💥 模擬跌倒情境
+      </button>
+
+      <button id="demoNormalBtn" class="btnNormal">
+        🚶 模擬正常步行
+      </button>
+    </div>
+
+    <div class="metrics">
+      <span>
+        ADL:
+        <b id="adlP">100%</b>
+      </span>
+
+      <span>
+        FALL:
+        <b id="fallP">0%</b>
+      </span>
+
+      <span>
+        Risk:
+        <b id="risk">LOW</b>
+      </span>
+
+      <span>
+        Ground:
+        <b id="ground">0.0s</b>
+      </span>
+    </div>
+  </section>
+
+  <section class="grid">
+
+    <!-- 1. RGB 畫面 (第 1 欄上方) -->
+    <div class="card panel rgbPanel">
+      <div class="panelHeader">
+        <h2>RGB 畫面</h2>
+        <span class="panelTag">Camera / Video</span>
+      </div>
+
+      <video
+        id="rgbVideo"
+        autoplay
+        muted
+        playsinline
+        controls
+      ></video>
+
+      <img
+        id="rgbImg"
+        alt="RGB 串流畫面"
+        style="display:none; width:100%; border-radius:12px; aspect-ratio:4/3; object-fit:contain; background:#09111f;"
+      />
+
+      <canvas
+        id="captureCanvas"
+        hidden
+      ></canvas>
+    </div>
+
+    <!-- 2. 事件紀錄 (位於 RGB 畫面正下方) -->
+    <div class="card eventsCard">
+      <div class="panelHeader">
+        <h2>📋 事件紀錄</h2>
+        <span class="badgeCount" id="eventCount">0 筆</span>
+      </div>
+      <div id="eventLog" class="scrollLog">
+        <div class="emptyState">尚無事件紀錄</div>
+      </div>
+    </div>
+
+    <!-- 3. 純骨架畫面 (第 2 欄上方) -->
+    <div class="card panel skeletonPanel">
+      <div class="panelHeader">
+        <h2>純骨架畫面</h2>
+        <span class="panelTag">2D Pose (HRNet / YOLO)</span>
+      </div>
+
+      <canvas
+        id="skeletonCanvas"
+        width="640"
+        height="480"
+      ></canvas>
+    </div>
+
+    <!-- 4. 模擬通知 (位於純骨架畫面正下方) -->
+    <div class="card notifyCard">
+      <div class="panelHeader">
+        <h2>🚨 模擬通知</h2>
+        <span class="badgeCount" id="notifyCount">0 則</span>
+      </div>
+      <div id="notifyLog" class="scrollLog">
+        <div class="emptyState">尚無模擬通報發出</div>
+      </div>
+    </div>
+
+    <!-- 5. AI Agent 視窗 (位於純骨架畫面右側，縱向跨行) -->
+    <div class="card agentCard">
+      <div class="panelHeader">
+        <h2>🤖 AI Agent 守護對話</h2>
+        <span class="agentPulse">即時聆聽守護中</span>
+      </div>
+
+      <!-- Agent Status Panel -->
+      <div class="agentStatusPanel" id="agentStatusPanel">
+        <div class="statusRow">
+          <span class="statusItem">LLM: <b id="agentLlmStatus" class="statusBadge offline">檢查中...</b></span>
+          <span class="statusItem">Provider: <b id="agentProvider">-</b></span>
+          <span class="statusItem">Model: <b id="agentModel">-</b></span>
+        </div>
+        <div class="statusRow">
+          <span class="statusItem">Intent: <b id="agentIntent" class="statusTag unknown">IDLE</b> <span id="agentIntentSource" class="sourceTag" style="display:none;"></span></span>
+          <span class="statusItem">State: <b id="agentState">IDLE</b></span>
+          <span class="statusItem">Risk: <b id="agentRiskLevel">LOW</b></span>
+        </div>
+      </div>
+
+      <div
+        id="chatLog"
+        class="chatLog"
+      ></div>
+
+      <div id="quickReplies" style="display:none; margin: 10px 0; gap: 8px; flex-wrap: wrap;">
+        <button id="replySafeBtn" type="button" class="btnSafe">
+          🟢 我沒事
+        </button>
+        <button id="replyHelpBtn" type="button" class="btnHelp">
+          🚨 我需要幫忙
+        </button>
+      </div>
+
+      <div class="chatInputRow">
+        <button id="micBtn" type="button" class="btnMic" title="點擊切換麥克風語音輸入">
+          🎤 語音
+        </button>
+
+        <input
+          id="chatInput"
+          placeholder="例如：在地上撿筆沒事 / 站不起來"
+        />
+
+        <button id="sendBtn">
+          送出
+        </button>
+      </div>
+
+      <div class="agentFooter">
+        <label class="switch">
+          <input
+            id="ttsToggle"
+            type="checkbox"
+            checked
+          />
+          語音輸出 (TTS)
+        </label>
+      </div>
+    </div>
+
+  </section>
+</main>
+
+<script src="./app.js?v=20261022_quickreplyfix"></script>
+</body>
+</html>
