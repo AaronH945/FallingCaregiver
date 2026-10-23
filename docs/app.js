@@ -85,8 +85,8 @@ async function refreshAgentStatus() {
   if (isDemoMode) {
     updateAgentStatusUI({
       llm_status: "Connected",
-      provider: "OpenAI-compatible",
-      model: "gpt-4o-mini",
+      provider: "demo (展示模式)",
+      model: "browser-rule-agent",
       last_intent: "IDLE",
       last_intent_source: "SYSTEM",
       state: "IDLE",
@@ -114,7 +114,15 @@ function updateAgentStatusUI(data) {
   }
 
   const provEl = document.getElementById("agentProvider");
-  if (provEl && data.provider) provEl.textContent = data.provider;
+  if (provEl && data.provider) {
+    if (data.provider === "local") {
+      provEl.textContent = "local (本機免金鑰守護)";
+    } else if (data.provider === "openai") {
+      provEl.textContent = "openai (雲端 LLM)";
+    } else {
+      provEl.textContent = data.provider;
+    }
+  }
 
   const modelEl = document.getElementById("agentModel");
   if (modelEl && data.model) modelEl.textContent = data.model;
