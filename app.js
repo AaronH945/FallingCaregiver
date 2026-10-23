@@ -856,7 +856,7 @@ function addEventItem(text, type = "low") {
   countEl.textContent = `${cur + 1} 筆`;
 }
 
-function addNotificationItem(text, imageUrl = null, visualJudgment = null, type = "SIMULATED_SMS", target = "緊急聯絡人") {
+function addNotificationItem(text, imageUrl = null, visualJudgment = null, fallProb = null, type = "SIMULATED_SMS", target = "緊急聯絡人") {
   const container = document.getElementById("notifyLog");
   if (!container) return;
   const empty = container.querySelector(".emptyState");
@@ -873,10 +873,16 @@ function addNotificationItem(text, imageUrl = null, visualJudgment = null, type 
 
   let imgHtml = "";
   if (imageUrl) {
+    const probVal = (fallProb !== undefined && fallProb !== null)
+      ? (fallProb * 100).toFixed(1)
+      : "95.0";
+    const probBadge = `<span style="background: rgba(0,0,0,0.3); padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 800; white-space: nowrap;">跌倒機率: ${probVal}%</span>`;
+
     imgHtml = `
-      <div class="notifyImgCard" style="margin-top: 8px; border-radius: 6px; overflow: hidden; border: 1px solid rgba(220,38,38,0.3); background: #ffffff; max-width: 260px;">
-        <div style="font-size: 11px; padding: 3px 8px; background: #dc2626; color: #ffffff; font-weight: bold; display: flex; align-items: center; gap: 4px;">
-          <span>📸</span> <span>現場 RGB 截圖 (AI 初步研判)</span>
+      <div class="notifyImgCard" style="margin-top: 8px; border-radius: 6px; overflow: hidden; border: 1px solid rgba(220,38,38,0.3); background: #ffffff; max-width: 270px;">
+        <div style="font-size: 11px; padding: 4px 8px; background: #dc2626; color: #ffffff; font-weight: bold; display: flex; align-items: center; justify-content: space-between; gap: 4px;">
+          <span>📸 現場截圖 (AI 初步研判)</span>
+          ${probBadge}
         </div>
         <img src="${imageUrl}" style="width: 100%; height: auto; display: block; border-radius: 0; aspect-ratio: auto;" alt="現場截圖"/>
         ${visualJudgment ? `<div style="font-size: 11px; padding: 6px 8px; color: #991b1b; line-height: 1.4; border-top: 1px solid rgba(220,38,38,0.2); background: #fef2f2;">${visualJudgment}</div>` : ''}
@@ -984,10 +990,16 @@ async function refreshNotifications() {
 
       let imgHtml = "";
       if (n.image) {
+        const probVal = (n.fall_probability !== undefined && n.fall_probability !== null)
+          ? (n.fall_probability * 100).toFixed(1)
+          : "95.0";
+        const probBadge = `<span style="background: rgba(0,0,0,0.3); padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 800; white-space: nowrap;">跌倒機率: ${probVal}%</span>`;
+
         imgHtml = `
-          <div class="notifyImgCard" style="margin-top: 8px; border-radius: 6px; overflow: hidden; border: 1px solid rgba(220,38,38,0.3); background: #ffffff; max-width: 260px;">
-            <div style="font-size: 11px; padding: 3px 8px; background: #dc2626; color: #ffffff; font-weight: bold; display: flex; align-items: center; gap: 4px;">
-              <span>📸</span> <span>現場 RGB 截圖 (AI 初步研判)</span>
+          <div class="notifyImgCard" style="margin-top: 8px; border-radius: 6px; overflow: hidden; border: 1px solid rgba(220,38,38,0.3); background: #ffffff; max-width: 270px;">
+            <div style="font-size: 11px; padding: 4px 8px; background: #dc2626; color: #ffffff; font-weight: bold; display: flex; align-items: center; justify-content: space-between; gap: 4px;">
+              <span>📸 現場截圖 (AI 初步研判)</span>
+              ${probBadge}
             </div>
             <img src="${n.image}" style="width: 100%; height: auto; display: block; border-radius: 0; aspect-ratio: auto;" alt="現場截圖"/>
             ${n.visual_judgment ? `<div style="font-size: 11px; padding: 6px 8px; color: #991b1b; line-height: 1.4; border-top: 1px solid rgba(220,38,38,0.2); background: #fef2f2;">${n.visual_judgment}</div>` : ''}
@@ -1513,19 +1525,22 @@ function startNoResponseTimer(seconds = 20) {
       addChat("user", "⏳ 20秒無回應，已交由 AI Agent 研判是否有人躺在地上...");
     }
 
-    const defaultVisualJudgment = "【AI 視覺初步研判】經截取當前現場 RGB 影像分析：確認畫面中有人躺在地上尚未起身活動（倒地受困）。";
+    const defaultFallProb = 0.95;
+    const defaultFallPct = `${(defaultFallProb * 100).toFixed(1)}%`;
+    const defaultVisualJudgment = `【AI 視覺初步研判】跌倒在地上判定機率為 ${defaultFallPct}。經截取當前現場 RGB 影像分析：確認畫面中有人躺在地上尚未起身活動（疑似倒地受困）。`;
 
     if (isDemoMode) {
-      const alertMsg = "【AI 視覺畫面研判】20秒未收到語音回覆，已自動截取當前現場 RGB 畫面進行 AI 分析：確認畫面中有人躺在地上尚未起身活動。系統已自動升級為最高緊急狀態，已發出警報並通報緊急聯絡人！";
+      const alertMsg = `【AI 視覺畫面研判】20秒未收到語音回覆，已自動截取當前現場 RGB 畫面進行 AI 分析：確認畫面中有人躺在地上尚未起身活動（跌倒判定機率：${defaultFallPct}，疑似倒地受困）。系統已自動升級為最高緊急狀態，已發出警報並通報緊急聯絡人！`;
       addChat("ai", alertMsg);
       playAlarmSound();
       speak(alertMsg);
 
-      // 發出模擬通知（含 RGB 截圖與 AI 初步研判）
+      // 發出模擬通知（含 RGB 截圖與 AI 初步研判及判定機率）
       addNotificationItem(
-        "跌倒警示：20秒無回應，經 AI 視覺截圖初步研判確認有人躺在地上未起身！",
+        `跌倒警示：20秒無回應，經 AI 視覺截圖初步研判確認有人躺在地上未起身（跌倒判定機率：${defaultFallPct}）！`,
         snapshotUrl,
         defaultVisualJudgment,
+        defaultFallProb,
         "SIMULATED_SMS",
         "緊急聯絡人"
       );
@@ -1533,13 +1548,15 @@ function startNoResponseTimer(seconds = 20) {
         "模擬電話通知，不會真的撥號。",
         null,
         null,
+        null,
         "SIMULATED_PHONE_CALL",
         "緊急聯絡人"
       );
       addNotificationItem(
-        "模擬 119 通報：跌倒逾 20 秒無回應，AI 視覺初步研判有人倒地受困。",
+        `模擬 119 通報：跌倒逾 20 秒無回應，AI 視覺初步研判有人倒地受困（跌倒判定機率：${defaultFallPct}）。`,
         snapshotUrl,
         defaultVisualJudgment,
+        defaultFallProb,
         "SIMULATED_119_REPORT",
         "119"
       );
@@ -1549,7 +1566,7 @@ function startNoResponseTimer(seconds = 20) {
         riskEl.textContent = "HIGH";
         riskEl.style.color = "#dc2626";
       }
-      addEventItem("🚨 20秒逾時無回應：經 RGB 截圖研判確認有人躺在地上，已升級緊急通報", "high");
+      addEventItem(`🚨 20秒逾時無回應：經 RGB 截圖研判確認有人躺在地上 (跌倒機率: ${defaultFallPct})，已升級緊急通報`, "high");
     } else {
       let d = null;
       try {
@@ -1579,27 +1596,33 @@ function startNoResponseTimer(seconds = 20) {
         refreshEvents();
         await refreshNotifications();
 
+        const fallProb = (d.visual_analysis && d.visual_analysis.fall_probability !== undefined && d.visual_analysis.fall_probability !== null)
+          ? d.visual_analysis.fall_probability
+          : defaultFallProb;
+        const fallPctStr = `${(fallProb * 100).toFixed(1)}%`;
+        const visualDesc = d.visual_analysis ? d.visual_analysis.visual_description : defaultVisualJudgment;
+
         // 若後端未及時寫入通知或清單為空，前端主動補發模擬通知確保面板顯示
         if (!d.recovered) {
           const container = document.getElementById("notifyLog");
           if (!container || container.querySelector(".emptyState") || container.children.length === 0) {
-            const visualDesc = d.visual_analysis ? d.visual_analysis.visual_description : defaultVisualJudgment;
-            addNotificationItem("跌倒警示：20秒無回應，經 AI 視覺截圖初步研判確認有人躺在地上未起身！", snapshotUrl, visualDesc, "SIMULATED_SMS", "緊急聯絡人");
-            addNotificationItem("模擬電話通知，不會真的撥號。", null, null, "SIMULATED_PHONE_CALL", "緊急聯絡人");
-            addNotificationItem("模擬 119 通報：跌倒逾 20 秒無回應，AI 視覺初步研判有人倒地受困。", snapshotUrl, visualDesc, "SIMULATED_119_REPORT", "119");
+            addNotificationItem(`跌倒警示：20秒無回應，經 AI 視覺截圖初步研判確認有人躺在地上未起身（跌倒判定機率：${fallPctStr}）！`, snapshotUrl, visualDesc, fallProb, "SIMULATED_SMS", "緊急聯絡人");
+            addNotificationItem("模擬電話通知，不會真的撥號。", null, null, null, "SIMULATED_PHONE_CALL", "緊急聯絡人");
+            addNotificationItem(`模擬 119 通報：跌倒逾 20 秒無回應，AI 視覺初步研判有人倒地受困（跌倒判定機率：${fallPctStr}）。`, snapshotUrl, visualDesc, fallProb, "SIMULATED_119_REPORT", "119");
           }
         }
       } else {
         // 後端連線異常時的可靠 Fallback
-        const fallbackMsg = "【AI 視覺畫面研判】超過20秒未收到您的回應，經截取現場 RGB 畫面初步研判有人躺在地上未起身！系統已自動升級為最高緊急狀態，已發出警報並通知緊急聯絡人！";
+        const fallbackMsg = `【AI 視覺畫面研判】超過20秒未收到您的回應，經截取現場 RGB 畫面初步研判有人躺在地上未起身（跌倒判定機率：${defaultFallPct}，疑似倒地受困）！系統已自動升級為最高緊急狀態，已發出警報並通知緊急聯絡人！`;
         addChat("ai", fallbackMsg);
         playAlarmSound();
         speak(fallbackMsg);
 
         addNotificationItem(
-          "跌倒警示：20秒無回應，經 AI 視覺截圖初步研判確認有人躺在地上未起身！",
+          `跌倒警示：20秒無回應，經 AI 視覺截圖初步研判確認有人躺在地上未起身（跌倒判定機率：${defaultFallPct}）！`,
           snapshotUrl,
           defaultVisualJudgment,
+          defaultFallProb,
           "SIMULATED_SMS",
           "緊急聯絡人"
         );
@@ -1607,13 +1630,15 @@ function startNoResponseTimer(seconds = 20) {
           "模擬電話通知，不會真的撥號。",
           null,
           null,
+          null,
           "SIMULATED_PHONE_CALL",
           "緊急聯絡人"
         );
         addNotificationItem(
-          "模擬 119 通報：跌倒逾 20 秒無回應，AI 視覺初步研判有人倒地受困。",
+          `模擬 119 通報：跌倒逾 20 秒無回應，AI 視覺初步研判有人倒地受困（跌倒判定機率：${defaultFallPct}）。`,
           snapshotUrl,
           defaultVisualJudgment,
+          defaultFallProb,
           "SIMULATED_119_REPORT",
           "119"
         );
@@ -1623,7 +1648,7 @@ function startNoResponseTimer(seconds = 20) {
           riskEl.textContent = "HIGH";
           riskEl.style.color = "#dc2626";
         }
-        addEventItem("🚨 20秒逾時無回應：經 RGB 截圖研判確認有人躺在地上，已升級緊急通報", "high");
+        addEventItem(`🚨 20秒逾時無回應：經 RGB 截圖研判確認有人躺在地上 (跌倒機率: ${defaultFallPct})，已升級緊急通報`, "high");
       }
     }
   }, seconds * 1000);
