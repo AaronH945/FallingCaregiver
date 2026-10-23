@@ -336,19 +336,21 @@ class LLMClient:
 
         system_prompt = (
             "You are the visual scene analysis component of a Fall-Response AI Caregiver Agent.\n"
-            "Analyze the attached surveillance/webcam screenshot.\n"
+            "Analyze the attached surveillance/webcam screenshot directly.\n"
             "Judge specifically: Is there a person lying on the ground / collapsed on the floor / unable to get up?\n"
+            "Assess the visual evidence (body horizontal orientation, proximity to floor, posture rigidity, lack of active recovery movement).\n"
             "Respond ONLY with valid JSON in this format:\n"
             "{\n"
             '  "person_detected": true | false,\n'
             '  "is_lying_on_ground": true | false,\n'
             '  "posture": "LYING" | "UPRIGHT" | "SITTING" | "EMPTY" | "UNKNOWN",\n'
             '  "confidence": 0.0 to 1.0,\n'
-            '  "visual_description": "string (詳細視覺觀察說明，繁體中文)",\n'
+            '  "fall_probability": 0.0 to 1.0,\n'
+            '  "visual_description": "string (詳細視覺觀察說明，繁體中文，描述畫面中人物姿勢、倒地受困情形及研判依據)",\n'
             '  "reason": "string (判斷原因簡述，繁體中文)"\n'
             "}"
         )
-        user_prompt = "請分析此監視/視訊鏡頭畫面截圖：畫面中是否有人躺在地上？"
+        user_prompt = "請直接檢視這張監視視訊畫面截圖：畫面中是否有人跌倒或倒在地上？請從視覺畫面直接研判其姿勢、是否倒地、並評估倒在地上受困的機率（fall_probability: 0.0~1.0）。"
 
         try:
             raw_text = self.provider.complete_vision(system_prompt, user_prompt, image_b64)
