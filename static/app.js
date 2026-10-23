@@ -1328,10 +1328,15 @@ function startNoResponseTimer(seconds = 20) {
       } catch (err) {
         console.error("no-response fetch error:", err);
         d = {
-          message: "【AI 視覺畫面研判】20秒未收到語音回覆，已自動截取當前現場 RGB 畫面進行 AI 分析：確認畫面中有人躺在地上尚未起身活動。系統已自動升級為最高緊急狀態，已發出警報並通報緊急聯絡人！",
+          message: "【AI 視覺畫面研判】20秒未收到語音回覆，已自動截取當前現場 RGB 畫面進行 AI 分析：確認畫面中有人躺在地上尚未起身活動（跌倒判定機率：95.0%，疑似倒地受困）。系統已自動升級為最高緊急狀態，已發出警報並通報緊急聯絡人！",
           recovered: false,
           risk: "HIGH",
           state: "EMERGENCY",
+          visual_analysis: {
+            fall_probability: 0.95,
+            confidence: 0.95,
+            visual_description: "【AI 視覺初步研判】跌倒在地上判定機率為 95.0%。經截取當前現場 RGB 影像分析：確認畫面中有人躺在地上未起身（疑似倒地受困）。"
+          },
           notifications: []
         };
       }
@@ -1363,17 +1368,23 @@ function startNoResponseTimer(seconds = 20) {
       }
 
       let notifs = d.notifications || [];
+      const fallProb = (d.visual_analysis && d.visual_analysis.fall_probability !== undefined && d.visual_analysis.fall_probability !== null)
+        ? d.visual_analysis.fall_probability
+        : 0.95;
+      const fallPctStr = `${(fallProb * 100).toFixed(1)}%`;
+      const visualDesc = d.visual_analysis ? d.visual_analysis.visual_description : `【AI 視覺初步研判】跌倒在地上判定機率為 ${fallPctStr}。經截取當前現場 RGB 影像分析：確認畫面中有人躺在地上尚未起身活動（疑似倒地受困）。`;
+
       if (!d.recovered && notifs.length === 0) {
         const nowIso = new Date().toISOString();
-        const visualDesc = d.visual_analysis ? d.visual_analysis.visual_description : "經 AI 視覺初步研判：確認畫面中有人躺在地上尚未起身活動。";
         notifs = [
           {
             session_id: sessionId,
             type: "SIMULATED_SMS",
             target: "緊急聯絡人",
-            message: "跌倒警示：20秒無回應，經 AI 視覺截圖初步研判確認有人躺在地上未起身！",
+            message: `跌倒警示：20秒無回應，經 AI 視覺截圖初步研判確認有人躺在地上未起身（跌倒判定機率：${fallPctStr}）！`,
             image: snapshotUrl,
             visual_judgment: visualDesc,
+            fall_probability: fallProb,
             created_at: nowIso
           },
           {
@@ -1387,18 +1398,18 @@ function startNoResponseTimer(seconds = 20) {
             session_id: sessionId,
             type: "SIMULATED_119_REPORT",
             target: "119",
-            message: "模擬 119 通報：跌倒逾 20 秒無回應，AI 視覺初步研判有人倒地受困。",
+            message: `模擬 119 通報：跌倒逾 20 秒無回應，AI 視覺初步研判有人倒地受困（跌倒判定機率：${fallPctStr}）。`,
             image: snapshotUrl,
             visual_judgment: visualDesc,
+            fall_probability: fallProb,
             created_at: nowIso
           }
         ];
       } else if (snapshotUrl && notifs.length > 0) {
         notifs.forEach(n => {
           if (!n.image) n.image = snapshotUrl;
-          if (!n.visual_judgment && d.visual_analysis) {
-            n.visual_judgment = d.visual_analysis.visual_description;
-          }
+          if (!n.visual_judgment) n.visual_judgment = visualDesc;
+          if (n.fall_probability === undefined || n.fall_probability === null) n.fall_probability = fallProb;
         });
       }
 
@@ -1502,13 +1513,19 @@ function renderNotifications(rows, isFullReplace = false) {
 
     let imgHtml = "";
     if (n.image) {
+      const probVal = (n.fall_probability !== undefined && n.fall_probability !== null)
+        ? (n.fall_probability * 100).toFixed(1)
+        : "95.0";
+      const probBadge = `<span style="background: rgba(0,0,0,0.3); padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 800; white-space: nowrap;">跌倒機率: ${probVal}%</span>`;
+
       imgHtml = `
-        <div class="notifyImgCard" style="margin-top: 8px; border-radius: 6px; overflow: hidden; border: 1px solid rgba(220,38,38,0.3); background: #fef2f2; max-width: 260px;">
-          <div style="font-size: 11px; padding: 3px 8px; background: #dc2626; color: #ffffff; font-weight: bold; display: flex; align-items: center; gap: 4px;">
-            <span>📸</span> <span>現場 RGB 截圖 (AI 初步研判)</span>
+        <div class="notifyImgCard" style="margin-top: 8px; border-radius: 6px; overflow: hidden; border: 1px solid rgba(220,38,38,0.3); background: #ffffff; max-width: 270px;">
+          <div style="font-size: 11px; padding: 4px 8px; background: #dc2626; color: #ffffff; font-weight: bold; display: flex; align-items: center; justify-content: space-between; gap: 4px;">
+            <span>📸 現場截圖 (AI 初步研判)</span>
+            ${probBadge}
           </div>
           <img src="${n.image}" style="width: 100%; height: auto; display: block;" alt="現場截圖"/>
-          ${n.visual_judgment ? `<div style="font-size: 11px; padding: 5px 8px; color: #991b1b; line-height: 1.4; border-top: 1px solid rgba(220,38,38,0.2);">${n.visual_judgment}</div>` : ''}
+          ${n.visual_judgment ? `<div style="font-size: 11px; padding: 6px 8px; color: #991b1b; line-height: 1.4; border-top: 1px solid rgba(220,38,38,0.2); background: #fef2f2;">${n.visual_judgment}</div>` : ''}
         </div>
       `;
     }

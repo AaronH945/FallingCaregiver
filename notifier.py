@@ -23,17 +23,20 @@ class DemoNotifier:
         reason: str,
         image: str | None = None,
         visual_judgment: str | None = None,
+        fall_probability: float | None = None,
     ):
         now = datetime.now(timezone.utc).isoformat()
+        fall_pct_str = f"（跌倒判定機率：{fall_probability * 100:.1f}%）" if fall_probability is not None else ""
 
         actions = [
             {
                 "session_id": session_id,
                 "type": "SIMULATED_SMS",
                 "target": "緊急聯絡人",
-                "message": f"跌倒警示：{reason}",
+                "message": f"跌倒警示：{reason}{fall_pct_str}",
                 "image": image,
                 "visual_judgment": visual_judgment,
+                "fall_probability": fall_probability,
                 "created_at": now,
             },
             {
@@ -46,7 +49,11 @@ class DemoNotifier:
         ]
 
         if level in {"HIGH", "EMERGENCY"}:
-            report_msg = "模擬 119 通報：20秒無回應，AI 視覺初步研判有人倒臥於地面。" if visual_judgment else "模擬 119 通報，不會真的送出通報。"
+            report_msg = (
+                f"模擬 119 通報：20秒無回應，AI 視覺初步研判有人倒臥於地面{fall_pct_str}。"
+                if visual_judgment
+                else "模擬 119 通報，不會真的送出通報。"
+            )
             actions.append({
                 "session_id": session_id,
                 "type": "SIMULATED_119_REPORT",
@@ -54,6 +61,7 @@ class DemoNotifier:
                 "message": report_msg,
                 "image": image,
                 "visual_judgment": visual_judgment,
+                "fall_probability": fall_probability,
                 "created_at": now,
             })
 

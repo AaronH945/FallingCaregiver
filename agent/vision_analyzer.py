@@ -128,8 +128,10 @@ def analyze_pose_geometry(
 
     if is_lying and not is_upright:
         conf_val = min(0.98, max(0.85, 0.75 + (aspect_ratio * 0.08)))
+        fall_prob = round(conf_val, 2)
         desc = (
-            f"經 AI 視覺截圖分析：畫面中偵測到人體軀幹呈水平平躺姿態"
+            f"經 AI 視覺截圖分析：跌倒在地上判定機率為 {fall_prob * 100:.1f}%。"
+            f"畫面中偵測到人體軀幹呈水平平躺姿態"
             f"（長寬比 {aspect_ratio:.2f}，軀幹水平夾角約 {torso_angle_deg:.0f}°，身體貼近地面），"
             f"確認有人躺在地上尚未起身活動（疑似倒地受困）。"
         )
@@ -137,7 +139,8 @@ def analyze_pose_geometry(
             person_detected=True,
             is_lying_on_ground=True,
             posture="LYING",
-            confidence=round(conf_val, 2),
+            confidence=fall_prob,
+            fall_probability=fall_prob,
             visual_description=desc,
             reason="人體軀幹呈水平倒地且未見起身",
             aspect_ratio=round(aspect_ratio, 2),
@@ -145,8 +148,10 @@ def analyze_pose_geometry(
             source="VISION_POSE_ENGINE"
         )
     elif is_upright:
+        fall_prob = 0.05
         desc = (
-            f"經 AI 視覺截圖分析：人體軀幹呈直立活動姿態"
+            f"經 AI 視覺截圖分析：跌倒在地上機率僅 5.0%（自主活動 ADL 機率 95.0%）。"
+            f"人體軀幹呈直立活動姿態"
             f"（軀幹垂直夾角約 {torso_angle_deg:.0f}°，頭部位於肩膀上方），"
             f"確認人員已自行起身恢復活動（ADL），未見倒地受困現象。"
         )
@@ -155,6 +160,7 @@ def analyze_pose_geometry(
             is_lying_on_ground=False,
             posture="UPRIGHT",
             confidence=0.95,
+            fall_probability=fall_prob,
             visual_description=desc,
             reason="人體已呈直立姿態恢復活動",
             aspect_ratio=round(aspect_ratio, 2),
@@ -165,8 +171,9 @@ def analyze_pose_geometry(
         # Ambiguous / Sitting / Squatting
         # If body is low to the ground and height is small -> treat as lying/fallen on floor
         if mean_y > 0.60 and body_h < 0.28:
+            fall_prob = 0.88
             desc = (
-                f"經 AI 視覺截圖分析：人員坐臥於地板邊緣低處（長寬比 {aspect_ratio:.2f}），"
+                f"經 AI 視覺截圖分析：跌倒受困機率為 88.0%（人員坐臥於地板邊緣低處，長寬比 {aspect_ratio:.2f}），"
                 f"未能完全恢復正常站立姿態，研判可能受困或無法起身。"
             )
             return VisionAnalysisResult(
@@ -174,6 +181,7 @@ def analyze_pose_geometry(
                 is_lying_on_ground=True,
                 posture="LYING",
                 confidence=0.88,
+                fall_probability=fall_prob,
                 visual_description=desc,
                 reason="人員坐臥於地面低處未能起身",
                 aspect_ratio=round(aspect_ratio, 2),
@@ -181,8 +189,10 @@ def analyze_pose_geometry(
                 source="VISION_POSE_ENGINE"
             )
         else:
+            fall_prob = 0.15
             desc = (
-                f"經 AI 視覺截圖分析：人員呈坐姿或彎腰非完全平躺姿態（長寬比 {aspect_ratio:.2f}），"
+                f"經 AI 視覺截圖分析：跌倒在地上機率為 15.0%（常態坐姿/彎腰機率 85.0%）。"
+                f"人員呈坐姿或彎腰非完全平躺姿態（長寬比 {aspect_ratio:.2f}），"
                 f"未見平躺倒地現象。"
             )
             return VisionAnalysisResult(
@@ -190,6 +200,7 @@ def analyze_pose_geometry(
                 is_lying_on_ground=False,
                 posture="SITTING",
                 confidence=0.85,
+                fall_probability=fall_prob,
                 visual_description=desc,
                 reason="未見平躺倒地",
                 aspect_ratio=round(aspect_ratio, 2),

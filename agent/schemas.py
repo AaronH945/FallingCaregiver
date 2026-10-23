@@ -50,6 +50,7 @@ class VisionAnalysisResult(BaseModel):
     aspect_ratio: Optional[float] = None
     torso_angle_deg: Optional[float] = None
     source: Literal["VISION_LLM", "VISION_POSE_ENGINE", "FALLBACK"] = "FALLBACK"
+    fall_probability: Optional[float] = None
 
 class PolicyDecision(BaseModel):
     decision: str

@@ -353,28 +353,36 @@ class FallResponseAgent:
         # Refine decision message with visual context if screenshot was analyzed
         summary = "20秒逾時無回應"
         if visual_res is not None:
+            fall_pct = (visual_res.fall_probability if visual_res.fall_probability is not None else visual_res.confidence) * 100.0
             if visual_res.is_lying_on_ground:
                 decision.message = (
-                    "【AI 視覺畫面研判】20秒未收到語音回覆，已自動截取當前現場 RGB 畫面進行 AI 分析："
-                    "確認畫面中有人躺在地上尚未起身活動（倒地受困）。已立即啟動緊急通報與救援流程！"
+                    f"【AI 視覺畫面研判】20秒未收到語音回覆，已自動截取當前現場 RGB 畫面進行 AI 分析："
+                    f"確認畫面中有人躺在地上尚未起身活動（跌倒判定機率：{fall_pct:.1f}%，疑似倒地受困）。已立即啟動緊急通報與救援流程！"
                 )
-                summary = "20秒逾時無回應：經 RGB 截圖研判確認有人躺在地上，已升級緊急通報"
+                summary = f"20秒逾時無回應：經 RGB 截圖研判確認有人躺在地上 (跌倒機率: {fall_pct:.1f}%)，已升級緊急通報"
             elif visual_res.person_detected and not visual_res.is_lying_on_ground:
                 decision.message = (
-                    "【AI 視覺畫面研判】20秒未收到語音回覆，經截取當前現場 RGB 畫面進行 AI 分析："
-                    "畫面中人員已自行起身恢復活動（ADL），確認目前無倒地受困危險，維持持續安全守護。"
+                    f"【AI 視覺畫面研判】20秒未收到語音回覆，經截取當前現場 RGB 畫面進行 AI 分析："
+                    f"畫面中人員已自行起身恢復活動（跌倒機率僅 {fall_pct:.1f}%，常態 ADL 機率 {100.0 - fall_pct:.1f}%），確認目前無倒地受困危險，維持持續安全守護。"
                 )
-                summary = "20秒逾時無回應：經 RGB 截圖研判人員已自行起身恢復活動，維持常態監控"
+                summary = f"20秒逾時無回應：經 RGB 截圖研判人員已自行起身恢復活動 (跌倒機率: {fall_pct:.1f}%)，維持常態監控"
             else:
                 decision.message = (
-                    "【AI 視覺畫面研判】20秒未收到語音回覆，經截取當前現場 RGB 畫面進行 AI 分析："
-                    "畫面中未見人員倒臥地上。為確保安全，已記錄事件並持續監控。"
+                    f"【AI 視覺畫面研判】20秒未收到語音回覆，經截取當前現場 RGB 畫面進行 AI 分析："
+                    f"畫面中未見人員倒臥地上（跌倒機率: {fall_pct:.1f}%）。為確保安全，已記錄事件並持續監控。"
                 )
-                summary = "20秒逾時無回應（已完成 RGB 畫面截圖視覺研判）"
+                summary = f"20秒逾時無回應：已完成 RGB 畫面截圖視覺研判 (跌倒機率: {fall_pct:.1f}%)"
 
         detection = event_context.get("detection", {})
-        fall_p = float(detection.get("fall_probability", 0.0))
-        adl_p = float(detection.get("adl_probability", 1.0))
+        if visual_res is not None:
+            fall_p = float(visual_res.fall_probability if visual_res.fall_probability is not None else visual_res.confidence)
+            adl_p = max(0.0, 1.0 - fall_p)
+            detection["fall_probability"] = fall_p
+            detection["adl_probability"] = adl_p
+        else:
+            fall_p = float(detection.get("fall_probability", 0.0))
+            adl_p = float(detection.get("adl_probability", 1.0))
+
         event_id = event_context.get("event_id", f"EVT_{session_id[:6]}")
         notif_state = "TRIGGERED" if decision.notifications else "NONE"
         model_tag = visual_res.source if visual_res else "DETERMINISTIC_TIMER"

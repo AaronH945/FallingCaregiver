@@ -206,7 +206,8 @@ class MockLocalProvider(BaseLLMProvider):
             "is_lying_on_ground": True,
             "posture": "LYING",
             "confidence": 0.95,
-            "visual_description": "【Vision LLM 分析】畫面中偵測到受測者平躺於地面，身體呈水平方向未見自主起身活動，研判處於倒地受困狀態。",
+            "fall_probability": 0.95,
+            "visual_description": "【Vision LLM 分析】跌倒在地上判定機率為 95.0%。畫面中偵測到受測者平躺於地面，身體呈水平方向未見自主起身活動，研判處於倒地受困狀態。",
             "reason": "受測者倒臥於地板且無起身跡象",
         }, ensure_ascii=False)
 
@@ -352,12 +353,23 @@ class LLMClient:
         try:
             raw_text = self.provider.complete_vision(system_prompt, user_prompt, image_b64)
             data = self._extract_json(raw_text)
+            is_lying = bool(data.get("is_lying_on_ground", False))
+            conf = float(data.get("confidence", 0.95))
+            raw_fall_p = data.get("fall_probability")
+            fall_p = float(raw_fall_p) if raw_fall_p is not None else (conf if is_lying else (1.0 - conf))
+            fall_p = max(0.0, min(1.0, fall_p))
+
+            desc = str(data.get("visual_description", ""))
+            if "機率" not in desc:
+                desc = f"【AI 視覺初步研判】跌倒在地上判定機率為 {fall_p * 100:.1f}%。{desc}"
+
             return VisionAnalysisResult(
                 person_detected=bool(data.get("person_detected", True)),
-                is_lying_on_ground=bool(data.get("is_lying_on_ground", False)),
-                posture=data.get("posture", "UNKNOWN"),
-                confidence=float(data.get("confidence", 0.9)),
-                visual_description=str(data.get("visual_description", "")),
+                is_lying_on_ground=is_lying,
+                posture=data.get("posture", "LYING" if is_lying else "UNKNOWN"),
+                confidence=conf,
+                fall_probability=round(fall_p, 3),
+                visual_description=desc,
                 reason=str(data.get("reason", "")),
                 source="VISION_LLM"
             )
