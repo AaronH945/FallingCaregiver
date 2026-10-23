@@ -204,6 +204,14 @@ def no_response(
     out["recovered"] = (resp.state != "EMERGENCY")
     return out
 
+class TimeoutEscalateRequest(BaseModel):
+    session_id: str
+    image: Optional[str] = None
+
+@app.post("/api/timeout-escalate")
+def timeout_escalate(req: TimeoutEscalateRequest):
+    return no_response(req.session_id, NoResponseRequest(image=req.image))
+
 
 @app.get("/api/notifications")
 def get_all_notifications(limit: int = 50):

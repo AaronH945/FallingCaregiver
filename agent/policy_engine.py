@@ -125,10 +125,14 @@ class PolicyEngine:
                 target_risk = "HIGH"
                 target_state = "EMERGENCY"
                 active_fall = True
+                image = event_context.get("image")
+                visual_judgment = event_context.get("visual_judgment")
                 actions = self.notifier.simulate(
                     session_id,
                     "HIGH",
-                    "跌倒後20秒無回應且未起身恢復活動（疑似倒地受困）"
+                    "跌倒後20秒無回應且未起身恢復活動（疑似倒地受困）",
+                    image=image,
+                    visual_judgment=visual_judgment,
                 )
                 message = "20秒內未收到語音回覆，且經姿態辨識受測者跌倒後尚未恢復活動（疑似倒地受困無法起身），已升級啟動緊急通報流程！"
                 return PolicyDecision(

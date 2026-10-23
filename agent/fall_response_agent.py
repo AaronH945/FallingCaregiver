@@ -323,9 +323,13 @@ class FallResponseAgent:
                     logger.error(f"[Agent] Local pose analysis error: {e}")
 
         # Step 2: Integrate Visual Analysis into Event Context
+        if image_b64:
+            event_context["image"] = image_b64
+
         if visual_res is not None:
             intent_source = "VISION_AI"
             event_context["visual_analysis"] = visual_res.model_dump()
+            event_context["visual_judgment"] = visual_res.visual_description
 
             if visual_res.is_lying_on_ground:
                 # Confirmed person is lying on ground -> NOT recovered!
