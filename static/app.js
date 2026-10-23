@@ -606,9 +606,10 @@ function drawSkeleton(
 
 function addChat(
   who,
-  text
+  text,
+  imageUrl = null
 ) {
-  if (!text) return;
+  if (!text && !imageUrl) return;
 
   const box =
     document.getElementById(
@@ -623,8 +624,40 @@ function addChat(
   div.className =
     `msg ${who}`;
 
-  div.textContent =
-    text;
+  if (imageUrl) {
+    const card = document.createElement("div");
+    card.style.marginBottom = "8px";
+    card.style.borderRadius = "8px";
+    card.style.overflow = "hidden";
+    card.style.background = "rgba(0,0,0,0.3)";
+    card.style.border = "1px solid rgba(255,255,255,0.15)";
+    card.style.maxWidth = "280px";
+
+    const tag = document.createElement("div");
+    tag.style.fontSize = "11px";
+    tag.style.padding = "3px 8px";
+    tag.style.background = "rgba(15, 23, 42, 0.85)";
+    tag.style.color = "#38bdf8";
+    tag.style.fontWeight = "bold";
+    tag.style.display = "flex";
+    tag.style.alignItems = "center";
+    tag.style.gap = "4px";
+    tag.innerHTML = "<span>📸</span> <span>現場 RGB 即時截圖研判</span>";
+    card.appendChild(tag);
+
+    const img = document.createElement("img");
+    img.src = imageUrl;
+    img.style.width = "100%";
+    img.style.height = "auto";
+    img.style.display = "block";
+    card.appendChild(img);
+
+    div.appendChild(card);
+  }
+
+  const textNode = document.createElement("div");
+  textNode.textContent = text;
+  div.appendChild(textNode);
 
   box.appendChild(
     div
@@ -632,6 +665,42 @@ function addChat(
 
   box.scrollTop =
     box.scrollHeight;
+}
+
+function captureCurrentRGBFrame() {
+  try {
+    const rgbVideo = document.getElementById("rgbVideo");
+    const rgbImg = document.getElementById("rgbImg");
+    const captureCanvas = document.getElementById("captureCanvas");
+
+    // Case 1: Webcam stream on video element
+    if (rgbVideo && rgbVideo.style.display !== "none" && rgbVideo.readyState >= 2 && rgbVideo.videoWidth > 0) {
+      const snapCanvas = document.createElement("canvas");
+      snapCanvas.width = rgbVideo.videoWidth;
+      snapCanvas.height = rgbVideo.videoHeight;
+      const ctx = snapCanvas.getContext("2d");
+      ctx.drawImage(rgbVideo, 0, 0, snapCanvas.width, snapCanvas.height);
+      return snapCanvas.toDataURL("image/jpeg", 0.8);
+    }
+
+    // Case 2: Uploaded video stream displaying on rgbImg
+    if (rgbImg && rgbImg.style.display !== "none" && rgbImg.src && rgbImg.naturalWidth > 0) {
+      const snapCanvas = document.createElement("canvas");
+      snapCanvas.width = rgbImg.naturalWidth;
+      snapCanvas.height = rgbImg.naturalHeight;
+      const ctx = snapCanvas.getContext("2d");
+      ctx.drawImage(rgbImg, 0, 0, snapCanvas.width, snapCanvas.height);
+      return snapCanvas.toDataURL("image/jpeg", 0.8);
+    }
+
+    // Case 3: Fallback to captureCanvas
+    if (captureCanvas && captureCanvas.width > 0 && captureCanvas.height > 0) {
+      return captureCanvas.toDataURL("image/jpeg", 0.8);
+    }
+  } catch (err) {
+    console.warn("[VisionCapture] Failed to capture RGB frame:", err);
+  }
+  return null;
 }
 
 async function sendChat(
@@ -1183,15 +1252,40 @@ function startNoResponseTimer(seconds = 20) {
       hideQuickReplies();
       stopListening();
 
-      const r = await fetch(
-        `/api/no-response/${sessionId}`,
-        { method: "POST" }
-      );
-      const d = await r.json();
+      // 截取當前現場 RGB 即時畫面
+      const snapshotUrl = captureCurrentRGBFrame();
+      if (snapshotUrl) {
+        addChat("user", "⏳ 20秒無回應，已自動截取當前現場 RGB 畫面交由 AI Agent 判斷是否有人躺在地上...", snapshotUrl);
+      } else {
+        addChat("user", "⏳ 20秒無回應，已交由 AI Agent 研判是否有人躺在地上...");
+      }
+
+      let d;
+      try {
+        const bodyObj = snapshotUrl ? { image: snapshotUrl } : {};
+        const r = await fetch(
+          `/api/no-response/${sessionId}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(bodyObj)
+          }
+        );
+        d = await r.json();
+      } catch (err) {
+        console.error("no-response fetch error:", err);
+        d = {
+          message: "20秒未收到回應，且無法連線後端伺服器，已自動升級防護警報！",
+          recovered: false,
+          risk: "HIGH",
+          state: "EMERGENCY",
+          notifications: []
+        };
+      }
 
       updateAgentStatusUI({
-        last_intent: "NO_RESPONSE",
-        last_intent_source: "TIMEOUT",
+        last_intent: d.intent || "NO_RESPONSE",
+        last_intent_source: d.intent_source || (snapshotUrl ? "VISION_AI" : "TIMEOUT"),
         state: d.state || (d.recovered ? "MONITORING" : "EMERGENCY"),
         risk: d.risk || (d.recovered ? "LOW" : "HIGH"),
       });
@@ -1214,7 +1308,6 @@ function startNoResponseTimer(seconds = 20) {
       if (riskEl) {
         riskEl.textContent = d.recovered ? "LOW" : "HIGH";
       }
-
 
       renderNotifications(d.notifications || []);
       refreshEvents();

@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 IntentType = Literal["SAFE", "HELP", "UNCERTAIN", "INFO", "UNKNOWN", "NO_RESPONSE"]
 RiskLevel = Literal["LOW", "MEDIUM", "HIGH", "EMERGENCY"]
 StateName = Literal["IDLE", "MONITORING", "FALL_DETECTED", "VOICE_CHECK", "POST_FALL_MONITOR", "EMERGENCY"]
-IntentSource = Literal["RULE", "LLM", "TIMEOUT", "FALLBACK"]
+IntentSource = Literal["RULE", "LLM", "TIMEOUT", "FALLBACK", "VISION_AI"]
 
 class EventDetectionContext(BaseModel):
     model: str = "UAGF"
@@ -40,6 +40,17 @@ class LLMResponse(BaseModel):
     summary: str
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
 
+class VisionAnalysisResult(BaseModel):
+    person_detected: bool = False
+    is_lying_on_ground: bool = False
+    posture: Literal["LYING", "UPRIGHT", "SITTING", "EMPTY", "UNKNOWN"] = "UNKNOWN"
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    visual_description: str = ""
+    reason: str = ""
+    aspect_ratio: Optional[float] = None
+    torso_angle_deg: Optional[float] = None
+    source: Literal["VISION_LLM", "VISION_POSE_ENGINE", "FALLBACK"] = "FALLBACK"
+
 class PolicyDecision(BaseModel):
     decision: str
     target_risk: RiskLevel
@@ -61,6 +72,7 @@ class AgentChatResponse(BaseModel):
     listen: bool = False
     llm_model: Optional[str] = None
     confidence: float = 1.0
+    visual_analysis: Optional[VisionAnalysisResult] = None
 
 class AgentStatus(BaseModel):
     llm_enabled: bool

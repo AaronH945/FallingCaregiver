@@ -6,7 +6,7 @@ from abc import ABC, abstractmethod
 from typing import Dict, Any, Optional
 import requests
 
-from agent.schemas import LLMResponse
+from agent.schemas import LLMResponse, VisionAnalysisResult
 from agent.prompt_builder import build_llm_prompt
 
 logger = logging.getLogger(__name__)
@@ -20,6 +20,10 @@ class BaseLLMProvider(ABC):
     def complete(self, system_prompt: str, user_prompt: str) -> str:
         """Sends prompts to the LLM and returns the raw string response."""
         pass
+
+    def complete_vision(self, system_prompt: str, user_prompt: str, image_b64: str) -> str:
+        """Sends prompts and image to the Vision LLM and returns raw JSON string response."""
+        return self.complete(system_prompt, user_prompt)
 
     @abstractmethod
     def is_available(self) -> bool:
@@ -97,6 +101,62 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         except Exception as e:
             raise LLMClientError(f"Unexpected error communicating with LLM: {e}")
 
+    def complete_vision(self, system_prompt: str, user_prompt: str, image_b64: str) -> str:
+        if not self.api_key:
+            raise LLMClientError("LLM API key is not configured.")
+
+        url = f"{self.base_url}/chat/completions"
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        
+        data_url = image_b64 if image_b64.startswith("data:") else f"data:image/jpeg;base64,{image_b64}"
+
+        payload = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": user_prompt},
+                        {"type": "image_url", "image_url": {"url": data_url}},
+                    ],
+                },
+            ],
+            "temperature": self.temperature,
+            "response_format": {"type": "json_object"},
+        }
+
+        try:
+            resp = requests.post(url, headers=headers, json=payload, timeout=self.timeout_sec)
+            if resp.status_code == 400 and "response_format" in resp.text:
+                payload.pop("response_format", None)
+                resp = requests.post(url, headers=headers, json=payload, timeout=self.timeout_sec)
+
+            if resp.status_code != 200:
+                raise LLMClientError(f"LLM API returned HTTP {resp.status_code}: {resp.text[:300]}")
+
+            data = resp.json()
+            choices = data.get("choices", [])
+            if not choices:
+                raise LLMClientError("LLM API returned empty choices list.")
+
+            content = choices[0].get("message", {}).get("content", "")
+            if not content:
+                raise LLMClientError("LLM API message content is empty.")
+
+            return content
+        except requests.Timeout as e:
+            raise LLMClientError(f"LLM API request timed out after {self.timeout_sec}s: {e}")
+        except requests.ConnectionError as e:
+            raise LLMClientError(f"LLM API connection error: {e}")
+        except requests.RequestException as e:
+            raise LLMClientError(f"LLM API request failed: {e}")
+        except Exception as e:
+            raise LLMClientError(f"Unexpected error communicating with LLM: {e}")
+
 class MockLocalProvider(BaseLLMProvider):
     """
     Local mock provider for test suites, offline operation, or testing fallback flows.
@@ -138,6 +198,16 @@ class MockLocalProvider(BaseLLMProvider):
             "reply": reply,
             "summary": summary,
             "confidence": 0.95
+        }, ensure_ascii=False)
+
+    def complete_vision(self, system_prompt: str, user_prompt: str, image_b64: str) -> str:
+        return json.dumps({
+            "person_detected": True,
+            "is_lying_on_ground": True,
+            "posture": "LYING",
+            "confidence": 0.95,
+            "visual_description": "【Vision LLM 分析】畫面中偵測到受測者平躺於地面，身體呈水平方向未見自主起身活動，研判處於倒地受困狀態。",
+            "reason": "受測者倒臥於地板且無起身跡象",
         }, ensure_ascii=False)
 
 
@@ -241,3 +311,47 @@ class LLMClient:
                 cleaned = cleaned[start:end+1]
 
         return json.loads(cleaned)
+
+    def analyze_vision(
+        self,
+        event_context: Dict[str, Any],
+        image_b64: str
+    ) -> Optional[VisionAnalysisResult]:
+        """
+        Sends an RGB image screenshot to the Vision LLM to judge if a person is lying on the ground.
+        Returns VisionAnalysisResult on success, or None if LLM is disabled/fails (allowing local pose fallback).
+        """
+        if not self.enabled or self.provider is None or not self.provider.is_available():
+            return None
+
+        system_prompt = (
+            "You are the visual scene analysis component of a Fall-Response AI Caregiver Agent.\n"
+            "Analyze the attached surveillance/webcam screenshot.\n"
+            "Judge specifically: Is there a person lying on the ground / collapsed on the floor / unable to get up?\n"
+            "Respond ONLY with valid JSON in this format:\n"
+            "{\n"
+            '  "person_detected": true | false,\n'
+            '  "is_lying_on_ground": true | false,\n'
+            '  "posture": "LYING" | "UPRIGHT" | "SITTING" | "EMPTY" | "UNKNOWN",\n'
+            '  "confidence": 0.0 to 1.0,\n'
+            '  "visual_description": "string (詳細視覺觀察說明，繁體中文)",\n'
+            '  "reason": "string (判斷原因簡述，繁體中文)"\n'
+            "}"
+        )
+        user_prompt = "請分析此監視/視訊鏡頭畫面截圖：畫面中是否有人躺在地上？"
+
+        try:
+            raw_text = self.provider.complete_vision(system_prompt, user_prompt, image_b64)
+            data = self._extract_json(raw_text)
+            return VisionAnalysisResult(
+                person_detected=bool(data.get("person_detected", True)),
+                is_lying_on_ground=bool(data.get("is_lying_on_ground", False)),
+                posture=data.get("posture", "UNKNOWN"),
+                confidence=float(data.get("confidence", 0.9)),
+                visual_description=str(data.get("visual_description", "")),
+                reason=str(data.get("reason", "")),
+                source="VISION_LLM"
+            )
+        except Exception as e:
+            logger.warning(f"[LLMClient] Vision completion failed, will fall back to local pose analysis: {e}")
+            return None

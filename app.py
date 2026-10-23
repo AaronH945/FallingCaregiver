@@ -74,6 +74,7 @@ fall_response_agent = FallResponseAgent(
     llm_client=llm_client,
     policy_engine=policy_engine,
     store=store,
+    pose_engine=pose_engine,
 )
 
 app.mount(
@@ -164,9 +165,13 @@ def respond_endpoint(
     text = "我沒事" if req.status in {"ok", "safe"} else "我需要幫忙"
     return chat(ChatRequest(session_id=req.session_id, text=text))
 
+class NoResponseRequest(BaseModel):
+    image: Optional[str] = None
+
 @app.post("/api/no-response/{session_id}")
 def no_response(
-    session_id: str
+    session_id: str,
+    req: Optional[NoResponseRequest] = None
 ):
     s = sessions.get(session_id)
     if s.voice_answered:
@@ -180,10 +185,12 @@ def no_response(
             "intent_source": "RULE",
         }
 
+    image_b64 = req.image if req else None
     context = sessions.get_event_context(session_id)
     resp = fall_response_agent.handle_no_response(
         session_id=session_id,
-        event_context=context
+        event_context=context,
+        image_b64=image_b64,
     )
     s.risk = resp.risk
     s.latest_summary = resp.message

@@ -219,5 +219,31 @@ class TestAcceptanceScenarios(unittest.TestCase):
         self.assertEqual(offline_llm_client.status, "Error")
         print(f"[PASS] TEST F PASSED: LLM failure gracefully handled -> status={offline_llm_client.status}, intent_source={chat_res.intent_source}, reply='{chat_res.message}'")
 
+    def test_scenario_g_timeout_rgb_screenshot_analysis(self):
+        """TEST G: 20s TIMEOUT WITH RGB SCREENSHOT -> Vision AI evaluates if person is lying on ground."""
+        print("\n--- Running TEST G: 20s Timeout with RGB Screenshot Analysis ---")
+        session_id = "test_vision_007"
+        s = self.sessions.get(session_id)
+        s.active_fall = True
+        s.voice_answered = False
+
+        # Simulate a mock image payload
+        dummy_b64 = "data:image/jpeg;base64,/9j/4AAQSkZJRg=="
+        context = self.sessions.get_event_context(session_id)
+
+        # Agent with mock vision provider
+        mock_provider = MockLocalProvider()
+        vision_llm = LLMClient(provider=mock_provider, enabled=True)
+        agent = FallResponseAgent(vision_llm, self.policy_engine, self.store)
+
+        timeout_res = agent.handle_no_response(session_id, context, image_b64=dummy_b64)
+        self.assertEqual(timeout_res.intent, "NO_RESPONSE")
+        self.assertEqual(timeout_res.intent_source, "VISION_AI")
+        self.assertIsNotNone(timeout_res.visual_analysis)
+        self.assertTrue(timeout_res.visual_analysis.is_lying_on_ground)
+        self.assertEqual(timeout_res.state, "EMERGENCY")
+        self.assertIn("AI 視覺畫面研判", timeout_res.message)
+        print(f"[PASS] TEST G PASSED: Vision analysis detected lying on ground -> state={timeout_res.state}, message='{timeout_res.message[:60]}...'")
+
 if __name__ == "__main__":
     unittest.main()

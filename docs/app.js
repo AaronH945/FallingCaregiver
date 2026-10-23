@@ -961,16 +961,84 @@ async function refreshNotifications() {
 // ==========================================
 // AI Agent 守護對話 & 語音對話系統
 // ==========================================
-function addChat(role, text) {
-  if (!text) return;
+function addChat(role, text, imageUrl = null) {
+  if (!text && !imageUrl) return;
   const box = document.getElementById("chatLog");
   const m = document.createElement("div");
   m.className = `msg ${role}`;
+
+  if (imageUrl) {
+    const card = document.createElement("div");
+    card.style.marginBottom = "8px";
+    card.style.borderRadius = "8px";
+    card.style.overflow = "hidden";
+    card.style.background = "rgba(0,0,0,0.3)";
+    card.style.border = "1px solid rgba(255,255,255,0.15)";
+    card.style.maxWidth = "280px";
+
+    const tag = document.createElement("div");
+    tag.style.fontSize = "11px";
+    tag.style.padding = "3px 8px";
+    tag.style.background = "rgba(15, 23, 42, 0.85)";
+    tag.style.color = "#38bdf8";
+    tag.style.fontWeight = "bold";
+    tag.style.display = "flex";
+    tag.style.alignItems = "center";
+    tag.style.gap = "4px";
+    tag.innerHTML = "<span>📸</span> <span>現場 RGB 即時截圖研判</span>";
+    card.appendChild(tag);
+
+    const img = document.createElement("img");
+    img.src = imageUrl;
+    img.style.width = "100%";
+    img.style.height = "auto";
+    img.style.display = "block";
+    card.appendChild(img);
+
+    m.appendChild(card);
+  }
+
   const s = document.createElement("span");
   s.textContent = text;
   m.appendChild(s);
   box.appendChild(m);
   box.scrollTop = box.scrollHeight;
+}
+
+function captureCurrentRGBFrame() {
+  try {
+    const rgbVideo = document.getElementById("rgbVideo");
+    const rgbImg = document.getElementById("rgbImg");
+    const captureCanvas = document.getElementById("captureCanvas");
+
+    // Case 1: Webcam stream on video element
+    if (rgbVideo && rgbVideo.style.display !== "none" && rgbVideo.readyState >= 2 && rgbVideo.videoWidth > 0) {
+      const snapCanvas = document.createElement("canvas");
+      snapCanvas.width = rgbVideo.videoWidth;
+      snapCanvas.height = rgbVideo.videoHeight;
+      const ctx = snapCanvas.getContext("2d");
+      ctx.drawImage(rgbVideo, 0, 0, snapCanvas.width, snapCanvas.height);
+      return snapCanvas.toDataURL("image/jpeg", 0.8);
+    }
+
+    // Case 2: Uploaded video stream displaying on rgbImg
+    if (rgbImg && rgbImg.style.display !== "none" && rgbImg.src && rgbImg.naturalWidth > 0) {
+      const snapCanvas = document.createElement("canvas");
+      snapCanvas.width = rgbImg.naturalWidth;
+      snapCanvas.height = rgbImg.naturalHeight;
+      const ctx = snapCanvas.getContext("2d");
+      ctx.drawImage(rgbImg, 0, 0, snapCanvas.width, snapCanvas.height);
+      return snapCanvas.toDataURL("image/jpeg", 0.8);
+    }
+
+    // Case 3: Fallback to captureCanvas
+    if (captureCanvas && captureCanvas.width > 0 && captureCanvas.height > 0) {
+      return captureCanvas.toDataURL("image/jpeg", 0.8);
+    }
+  } catch (err) {
+    console.warn("[VisionCapture] Failed to capture RGB frame:", err);
+  }
+  return null;
 }
 
 function showQuickReplies() {
@@ -1345,25 +1413,51 @@ function startNoResponseTimer(seconds = 20) {
   noResponseTimer = setTimeout(async () => {
     hideQuickReplies();
     stopListening();
-    const alertMsg = "⚠️ 超過20秒未收到您的回應，疑似失去意識或無法行動！系統已自動升級為最高緊急狀態，已發出警報並通知緊急聯絡人與醫護中心！";
-    addChat("ai", alertMsg);
-    playAlarmSound();
-    speak(alertMsg);
+
+    const snapshotUrl = captureCurrentRGBFrame();
+    if (snapshotUrl) {
+      addChat("user", "⏳ 20秒無回應，已自動截取當前現場 RGB 畫面交由 AI Agent 判斷是否有人躺在地上...", snapshotUrl);
+    } else {
+      addChat("user", "⏳ 20秒無回應，已交由 AI Agent 研判是否有人躺在地上...");
+    }
 
     if (isDemoMode) {
-      addNotificationItem("🚨 [緊急升級] 跌倒超過 20 秒無回應，已自動撥打 119 並通報緊急聯絡人！");
+      const alertMsg = "【AI 視覺畫面研判】20秒無回應，經截取當前 RGB 畫面分析：確認畫面中有人躺在地上尚未起身活動。系統已自動升級為最高緊急狀態，已發出警報並通報緊急聯絡人！";
+      addChat("ai", alertMsg);
+      playAlarmSound();
+      speak(alertMsg);
+      addNotificationItem("🚨 [緊急升級] 跌倒超過 20 秒無回應，經 AI 視覺截圖研判確認有人躺在地上，已自動撥打 119 並通報緊急聯絡人！");
       document.getElementById("risk").textContent = "HIGH";
       document.getElementById("risk").style.color = "#dc2626";
     } else {
       try {
-        await fetch(`${backendBaseUrl}/api/timeout-escalate`, {
+        const bodyObj = snapshotUrl ? { image: snapshotUrl } : {};
+        const r = await fetch(`${backendBaseUrl}/api/no-response/${sessionId}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ session_id: sessionId })
+          body: JSON.stringify(bodyObj)
         });
+        const d = await r.json();
+        updateAgentStatusUI({
+          last_intent: d.intent || "NO_RESPONSE",
+          last_intent_source: d.intent_source || (snapshotUrl ? "VISION_AI" : "TIMEOUT"),
+          state: d.state || (d.recovered ? "MONITORING" : "EMERGENCY"),
+          risk: d.risk || (d.recovered ? "LOW" : "HIGH"),
+        });
+        addChat("ai", d.message);
+        if (!d.recovered) {
+          playAlarmSound();
+        }
+        speak(d.message);
         refreshEvents();
         refreshNotifications();
-      } catch (e) {}
+      } catch (e) {
+        console.error("Timeout escalate error:", e);
+        const fallbackMsg = "⚠️ 超過20秒未收到您的回應，系統已自動升級為最高緊急狀態，發出通報與警報！";
+        addChat("ai", fallbackMsg);
+        playAlarmSound();
+        speak(fallbackMsg);
+      }
     }
   }, seconds * 1000);
 }

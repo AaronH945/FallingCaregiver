@@ -10,10 +10,12 @@ from agent.schemas import (
     AgentStatus,
     FallEventContext,
     IntentSource,
-    LLMResponse
+    LLMResponse,
+    VisionAnalysisResult
 )
 from agent.llm_client import LLMClient, LLMClientError
 from agent.policy_engine import PolicyEngine
+from agent.vision_analyzer import analyze_image_with_pose_engine
 
 logger = logging.getLogger(__name__)
 
@@ -22,9 +24,10 @@ class FallResponseAgent:
     Fall Response Agent coordinating:
     1. Deterministic Rule-Based Intent Parser (Fast path for obvious commands)
     2. External LLM Client (Natural language understanding for ambiguous input)
-    3. LLM Failure Fallback (Never crashes monitoring loop)
-    4. Deterministic Policy Engine (Safety-critical emergency actions)
-    5. Event Store (Audit trail of every interaction)
+    3. Multimodal Vision Analyzer (Screenshot analysis when timeout occurs)
+    4. LLM Failure Fallback (Never crashes monitoring loop)
+    5. Deterministic Policy Engine (Safety-critical emergency actions)
+    6. Event Store (Audit trail of every interaction)
     """
 
     def __init__(
@@ -32,10 +35,12 @@ class FallResponseAgent:
         llm_client: LLMClient,
         policy_engine: PolicyEngine,
         store: EventStore,
+        pose_engine: Optional[Any] = None,
     ):
         self.llm_client = llm_client
         self.policy_engine = policy_engine
         self.store = store
+        self.pose_engine = pose_engine
         self.last_status = AgentStatus(
             llm_enabled=llm_client.enabled,
             llm_status=llm_client.status, # type: ignore
@@ -283,17 +288,57 @@ class FallResponseAgent:
     def handle_no_response(
         self,
         session_id: str,
-        event_context: Dict[str, Any]
+        event_context: Dict[str, Any],
+        image_b64: Optional[str] = None
     ) -> AgentChatResponse:
         """
-        Deterministic NO_RESPONSE timeout handler.
-        The LLM is NOT consulted for timeouts.
-        Evaluated strictly by the deterministic policy engine.
+        NO_RESPONSE timeout handler with RGB screenshot visual analysis.
+        When an image screenshot is provided, it is evaluated by:
+        1. Multimodal Vision LLM (if configured & available), or
+        2. Local Computer Vision & Pose Engine (offline / real-time fallback)
+        to judge whether a person is lying on the ground.
         """
         intent = "NO_RESPONSE"
         intent_source: IntentSource = "TIMEOUT"
         reason = "逾時無回覆且姿態尚未起身恢復"
+        visual_res: Optional[VisionAnalysisResult] = None
 
+        # Step 1: Perform RGB Screenshot Visual Analysis if image is provided
+        if image_b64:
+            # 1. Try external Multimodal Vision LLM
+            if self.llm_client.enabled:
+                try:
+                    visual_res = self.llm_client.analyze_vision(event_context, image_b64)
+                    if visual_res:
+                        logger.info(f"[Agent] Vision LLM analyzed screenshot: is_lying={visual_res.is_lying_on_ground}")
+                except Exception as e:
+                    logger.warning(f"[Agent] Vision LLM error: {e}")
+
+            # 2. Local Computer Vision & Pose Engine Fallback
+            if visual_res is None and self.pose_engine is not None:
+                try:
+                    visual_res = analyze_image_with_pose_engine(image_b64, self.pose_engine)
+                    logger.info(f"[Agent] Local Pose Engine analyzed screenshot: is_lying={visual_res.is_lying_on_ground}, posture={visual_res.posture}")
+                except Exception as e:
+                    logger.error(f"[Agent] Local pose analysis error: {e}")
+
+        # Step 2: Integrate Visual Analysis into Event Context
+        if visual_res is not None:
+            intent_source = "VISION_AI"
+            event_context["visual_analysis"] = visual_res.model_dump()
+
+            if visual_res.is_lying_on_ground:
+                # Confirmed person is lying on ground -> NOT recovered!
+                event_context.setdefault("monitoring", {})["recovery_detected"] = False
+                reason = visual_res.visual_description
+            elif visual_res.person_detected and not visual_res.is_lying_on_ground:
+                # Confirmed person is upright/standing -> Recovered!
+                event_context.setdefault("monitoring", {})["recovery_detected"] = True
+                reason = visual_res.visual_description
+            else:
+                reason = visual_res.visual_description
+
+        # Step 3: Evaluate Safety Policy Decision
         decision = self.policy_engine.evaluate(
             event_context=event_context,
             intent=intent,
@@ -301,11 +346,34 @@ class FallResponseAgent:
             session_id=session_id
         )
 
+        # Refine decision message with visual context if screenshot was analyzed
+        summary = "20秒逾時無回應"
+        if visual_res is not None:
+            if visual_res.is_lying_on_ground:
+                decision.message = (
+                    "【AI 視覺畫面研判】20秒未收到語音回覆，已自動截取當前現場 RGB 畫面進行 AI 分析："
+                    "確認畫面中有人躺在地上尚未起身活動（倒地受困）。已立即啟動緊急通報與救援流程！"
+                )
+                summary = "20秒逾時無回應：經 RGB 截圖研判確認有人躺在地上，已升級緊急通報"
+            elif visual_res.person_detected and not visual_res.is_lying_on_ground:
+                decision.message = (
+                    "【AI 視覺畫面研判】20秒未收到語音回覆，經截取當前現場 RGB 畫面進行 AI 分析："
+                    "畫面中人員已自行起身恢復活動（ADL），確認目前無倒地受困危險，維持持續安全守護。"
+                )
+                summary = "20秒逾時無回應：經 RGB 截圖研判人員已自行起身恢復活動，維持常態監控"
+            else:
+                decision.message = (
+                    "【AI 視覺畫面研判】20秒未收到語音回覆，經截取當前現場 RGB 畫面進行 AI 分析："
+                    "畫面中未見人員倒臥地上。為確保安全，已記錄事件並持續監控。"
+                )
+                summary = "20秒逾時無回應（已完成 RGB 畫面截圖視覺研判）"
+
         detection = event_context.get("detection", {})
         fall_p = float(detection.get("fall_probability", 0.0))
         adl_p = float(detection.get("adl_probability", 1.0))
         event_id = event_context.get("event_id", f"EVT_{session_id[:6]}")
         notif_state = "TRIGGERED" if decision.notifications else "NONE"
+        model_tag = visual_res.source if visual_res else "DETERMINISTIC_TIMER"
 
         try:
             self.store.add_extended(
@@ -313,17 +381,17 @@ class FallResponseAgent:
                 event_id=event_id,
                 category="FALL" if decision.active_fall else "ADL",
                 probability=fall_p,
-                raw_label="TIMEOUT:NO_RESPONSE",
+                raw_label="TIMEOUT:RGB_VISION_ANALYZED" if visual_res else "TIMEOUT:NO_RESPONSE",
                 risk=decision.target_risk,
                 note=decision.decision,
                 adl_probability=adl_p,
                 fall_probability=fall_p,
                 event_state=decision.target_state,
                 risk_level=decision.target_risk,
-                user_message="[TIMEOUT_NO_RESPONSE]",
+                user_message="[TIMEOUT_NO_RESPONSE_RGB_CAPTURED]" if visual_res else "[TIMEOUT_NO_RESPONSE]",
                 intent=intent,
                 intent_source=intent_source,
-                llm_model="DETERMINISTIC_TIMER",
+                llm_model=model_tag,
                 agent_reply=decision.message,
                 notification_state=notif_state,
             )
@@ -348,12 +416,12 @@ class FallResponseAgent:
             intent_source=intent_source,
             reason=reason,
             message=decision.message,
-            summary="20秒逾時無回應",
+            summary=summary,
             risk=decision.target_risk,
-
             state=decision.target_state,
             notifications=decision.notifications,
             listen=False,
-            llm_model="DETERMINISTIC_TIMER",
-            confidence=1.0,
+            llm_model=model_tag,
+            confidence=visual_res.confidence if visual_res else 1.0,
+            visual_analysis=visual_res,
         )
