@@ -157,6 +157,125 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         except Exception as e:
             raise LLMClientError(f"Unexpected error communicating with LLM: {e}")
 
+class GeminiProvider(BaseLLMProvider):
+    """
+    Direct native provider for Google Gemini models (gemini-1.5-flash, gemini-2.0-flash, gemini-1.5-pro).
+    Uses Google's REST API with zero external dependencies (requests only).
+    Supports high-speed text & multimodal vision reasoning.
+    """
+    def __init__(
+        self,
+        api_key: str,
+        model: str = "gemini-1.5-flash",
+        timeout_sec: float = 15.0,
+        temperature: float = 0.2,
+    ):
+        self.api_key = api_key.strip() if api_key else ""
+        self.model = model.strip() if model else "gemini-1.5-flash"
+        self.timeout_sec = float(timeout_sec)
+        self.temperature = float(temperature)
+
+    def is_available(self) -> bool:
+        return bool(self.api_key)
+
+    def complete(self, system_prompt: str, user_prompt: str) -> str:
+        if not self.api_key:
+            raise LLMClientError("Gemini API key is not configured.")
+
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent?key={self.api_key}"
+        payload = {
+            "system_instruction": {
+                "parts": [{"text": system_prompt}]
+            },
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [{"text": user_prompt}]
+                }
+            ],
+            "generationConfig": {
+                "response_mime_type": "application/json",
+                "temperature": self.temperature,
+            }
+        }
+        try:
+            resp = requests.post(url, json=payload, timeout=self.timeout_sec)
+            if resp.status_code != 200:
+                raise LLMClientError(f"Gemini API returned HTTP {resp.status_code}: {resp.text[:300]}")
+            data = resp.json()
+            candidates = data.get("candidates", [])
+            if not candidates:
+                raise LLMClientError("Gemini API returned no candidates.")
+            parts = candidates[0].get("content", {}).get("parts", [])
+            if not parts:
+                raise LLMClientError("Gemini API candidate content parts are empty.")
+            return parts[0].get("text", "")
+        except requests.Timeout as e:
+            raise LLMClientError(f"Gemini API request timed out after {self.timeout_sec}s: {e}")
+        except requests.ConnectionError as e:
+            raise LLMClientError(f"Gemini API connection error: {e}")
+        except requests.RequestException as e:
+            raise LLMClientError(f"Gemini API request failed: {e}")
+        except Exception as e:
+            raise LLMClientError(f"Unexpected error communicating with Gemini: {e}")
+
+    def complete_vision(self, system_prompt: str, user_prompt: str, image_b64: str) -> str:
+        if not self.api_key:
+            raise LLMClientError("Gemini API key is not configured.")
+
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent?key={self.api_key}"
+        
+        # Clean image base64
+        mime_type = "image/jpeg"
+        clean_b64 = image_b64
+        if "data:" in clean_b64 and ";base64," in clean_b64:
+            header, clean_b64 = clean_b64.split(";base64,", 1)
+            mime_type = header.replace("data:", "").strip()
+
+        payload = {
+            "system_instruction": {
+                "parts": [{"text": system_prompt}]
+            },
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [
+                        {"text": user_prompt},
+                        {
+                            "inline_data": {
+                                "mime_type": mime_type,
+                                "data": clean_b64
+                            }
+                        }
+                    ]
+                }
+            ],
+            "generationConfig": {
+                "response_mime_type": "application/json",
+                "temperature": self.temperature,
+            }
+        }
+        try:
+            resp = requests.post(url, json=payload, timeout=self.timeout_sec)
+            if resp.status_code != 200:
+                raise LLMClientError(f"Gemini Vision API returned HTTP {resp.status_code}: {resp.text[:300]}")
+            data = resp.json()
+            candidates = data.get("candidates", [])
+            if not candidates:
+                raise LLMClientError("Gemini Vision API returned no candidates.")
+            parts = candidates[0].get("content", {}).get("parts", [])
+            if not parts:
+                raise LLMClientError("Gemini Vision API candidate content parts are empty.")
+            return parts[0].get("text", "")
+        except requests.Timeout as e:
+            raise LLMClientError(f"Gemini Vision API timed out after {self.timeout_sec}s: {e}")
+        except requests.ConnectionError as e:
+            raise LLMClientError(f"Gemini Vision API connection error: {e}")
+        except requests.RequestException as e:
+            raise LLMClientError(f"Gemini Vision API request failed: {e}")
+        except Exception as e:
+            raise LLMClientError(f"Unexpected error communicating with Gemini Vision: {e}")
+
 class MockLocalProvider(BaseLLMProvider):
     """
     Local mock provider for test suites, offline operation, or testing fallback flows.
@@ -251,6 +370,17 @@ class LLMClient:
             self.provider = MockLocalProvider(model_name="local-caregiver-ai")
             self.provider_name = "local"
             self.model_name = "local-caregiver-ai"
+        elif self.provider_name in {"gemini", "google"} or api_key.startswith("AIza") or "gemini" in self.model_name.lower():
+            if self.model_name in {"gpt-4o-mini", "local-caregiver-ai", ""}:
+                self.model_name = "gemini-1.5-flash"
+            self.provider_name = "gemini"
+            self.provider = GeminiProvider(
+                api_key=api_key,
+                model=self.model_name,
+                timeout_sec=timeout_sec,
+                temperature=temperature,
+            )
+            logger.info(f"[LLMClient] Activated Google Gemini Provider with model={self.model_name}")
         else:
             # Default to OpenAI-compatible provider
             self.provider = OpenAICompatibleProvider(
