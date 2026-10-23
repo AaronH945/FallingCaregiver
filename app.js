@@ -188,21 +188,8 @@ document.getElementById("connectBackendBtn").onclick = async () => {
   badge.textContent = "連線中...";
   badge.style.background = "#d97706";
 
-  // 1. 檢測瀏覽器 Mixed Content (混合內容安全限制)
-  if (location.protocol === "https:" && backendBaseUrl.startsWith("http://")) {
-    const mixedMsg = `⚠️ 瀏覽器安全限制 (Mixed Content 混合內容封鎖)：\n\n您目前正在 HTTPS 安全網址 (GitHub Pages) 瀏覽，現代瀏覽器會主動封鎖連線至非安全的本機 http:// 網址 (${backendBaseUrl})。\n\n👉 點選「確定」將直接為您在新分頁開啟本機完整版網址：\nhttp://127.0.0.1:8000/ (不受任何限制，即可直接使用 Webcam 與 AI 推論)！`;
-    if (confirm(mixedMsg)) {
-      window.open("http://127.0.0.1:8000/", "_blank");
-    }
-    badge.textContent = "請改開本機 http://127.0.0.1:8000";
-    badge.style.background = "#d97706";
-    isDemoMode = true;
-    return;
-  }
-
-  // 2. 設定 AbortController 超時控制（3.5 秒逾時，絕不卡在「連線中...」）
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 3500);
+  const timeoutId = setTimeout(() => controller.abort(), 6000);
 
   try {
     const r = await fetch(`${backendBaseUrl}/api/session`, { signal: controller.signal });
@@ -217,13 +204,14 @@ document.getElementById("connectBackendBtn").onclick = async () => {
     refreshEvents();
     refreshNotifications();
     refreshAgentStatus();
-    addChat("ai", `✅ 已成功連線至自訂後端伺服器 (${backendBaseUrl})！即時監控推論已就緒。`);
+    addChat("ai", `✅ 已成功連線至後端伺服器 (${backendBaseUrl})！即時 AI 骨架推論已就緒。`);
     document.getElementById("backendConfigBar").style.display = "none";
   } catch (err) {
     clearTimeout(timeoutId);
+    console.warn("Connect attempt error:", err);
     const isTimeout = err.name === "AbortError";
-    const reason = isTimeout ? "連線逾時（後端未在 3.5 秒內回應）" : (err.message || "連線遭拒");
-    alert(`無法連線至 ${backendBaseUrl} (${reason})。\n\n請確認：\n1. 本機後端是否已啟動（請執行 start_server.bat 或 python app.py）\n2. 伺服器是否正常監聽中（http://127.0.0.1:8000）\n\n💡 提示：最推薦直接在瀏覽器開啟本地端網址：http://127.0.0.1:8000/`);
+    const reason = isTimeout ? "連線逾時（伺服器未在 6 秒內回應）" : (err.message || "連線遭拒");
+    alert(`無法連線至 ${backendBaseUrl} (${reason})。\n\n請確認：\n1. 本機後端是否已啟動（執行 python app.py）\n2. 伺服器是否正常監聽在 http://127.0.0.1:8000`);
     badge.textContent = "連線失敗 (維持體驗模式)";
     badge.style.background = "#b91c1c";
     isDemoMode = true;
