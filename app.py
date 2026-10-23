@@ -4,7 +4,7 @@ import uuid
 import base64
 import shutil
 import asyncio
-from typing import Dict
+from typing import Dict, Optional, Any
 from pathlib import Path
 
 import cv2
@@ -43,6 +43,12 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+@app.middleware("http")
+async def add_private_network_access_header(request, call_next):
+    response = await call_next(request)
+    response.headers["Access-Control-Allow-Private-Network"] = "true"
+    return response
 
 pose_engine = PoseEngine()
 uagf = UAGFAdapter()
