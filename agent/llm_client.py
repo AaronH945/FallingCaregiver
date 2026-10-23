@@ -240,6 +240,8 @@ class LLMClient:
         elif not self.enabled:
             self.provider = None
         elif self.provider_name in {"mock", "local"}:
+            if self.model_name in {"gpt-4o-mini", ""}:
+                self.model_name = "local-caregiver-ai"
             self.provider = MockLocalProvider(model_name=self.model_name)
         elif not api_key:
             # When no external API key is provided, automatically activate the built-in
