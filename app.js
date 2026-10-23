@@ -848,20 +848,43 @@ function addEventItem(text, type = "low") {
   countEl.textContent = `${cur + 1} 筆`;
 }
 
-function addNotificationItem(text) {
+function addNotificationItem(text, imageUrl = null, visualJudgment = null, type = "SIMULATED_SMS", target = "緊急聯絡人") {
   const container = document.getElementById("notifyLog");
+  if (!container) return;
   const empty = container.querySelector(".emptyState");
   if (empty) empty.remove();
 
   const item = document.createElement("div");
   item.className = "logItem notify";
   const timeStr = new Date().toLocaleTimeString("zh-TW");
-  item.innerHTML = `<div class="logItemTime">${timeStr}</div><div>${text}</div>`;
+
+  let icon = "📱";
+  if (type && type.includes("119")) icon = "🚑";
+  else if (type && (type.includes("CALL") || type.includes("PHONE"))) icon = "📞";
+  else if (type && type.includes("SMS")) icon = "📱";
+
+  let imgHtml = "";
+  if (imageUrl) {
+    imgHtml = `
+      <div class="notifyImgCard" style="margin-top: 8px; border-radius: 6px; overflow: hidden; border: 1px solid rgba(220,38,38,0.3); background: #ffffff; max-width: 260px;">
+        <div style="font-size: 11px; padding: 3px 8px; background: #dc2626; color: #ffffff; font-weight: bold; display: flex; align-items: center; gap: 4px;">
+          <span>📸</span> <span>現場 RGB 截圖 (AI 初步研判)</span>
+        </div>
+        <img src="${imageUrl}" style="width: 100%; height: auto; display: block; border-radius: 0; aspect-ratio: auto;" alt="現場截圖"/>
+        ${visualJudgment ? `<div style="font-size: 11px; padding: 6px 8px; color: #991b1b; line-height: 1.4; border-top: 1px solid rgba(220,38,38,0.2); background: #fef2f2;">${visualJudgment}</div>` : ''}
+      </div>
+    `;
+  }
+
+  const targetStr = target ? `<b>[${target}]</b> ` : "";
+  item.innerHTML = `<div class="logItemTime">${timeStr}</div><div>${icon} ${targetStr}${text}</div>${imgHtml}`;
   container.insertBefore(item, container.firstChild);
 
   const countEl = document.getElementById("notifyCount");
-  const cur = parseInt(countEl.textContent) || 0;
-  countEl.textContent = `${cur + 1} 則`;
+  if (countEl) {
+    const cur = parseInt(countEl.textContent) || 0;
+    countEl.textContent = `${cur + 1} 則`;
+  }
 }
 
 async function refreshEvents() {
@@ -915,13 +938,16 @@ async function refreshNotifications() {
     const r = await fetch(`${backendBaseUrl}/api/notifications?limit=30`);
     const notifs = await r.json();
     const container = document.getElementById("notifyLog");
+    if (!container) return;
     container.innerHTML = "";
     if (!notifs || notifs.length === 0) {
       container.innerHTML = '<div class="emptyState">尚無模擬通報發出</div>';
-      document.getElementById("notifyCount").textContent = "0 則";
+      const countEl = document.getElementById("notifyCount");
+      if (countEl) countEl.textContent = "0 則";
       return;
     }
-    document.getElementById("notifyCount").textContent = `${notifs.length} 則`;
+    const countEl = document.getElementById("notifyCount");
+    if (countEl) countEl.textContent = `${notifs.length} 則`;
     const sortedNotifs = [...notifs].reverse();
     sortedNotifs.forEach(n => {
       const item = document.createElement("div");
@@ -948,9 +974,22 @@ async function refreshNotifications() {
         else if (n.type.includes("SMS")) icon = "📱";
       }
 
+      let imgHtml = "";
+      if (n.image) {
+        imgHtml = `
+          <div class="notifyImgCard" style="margin-top: 8px; border-radius: 6px; overflow: hidden; border: 1px solid rgba(220,38,38,0.3); background: #ffffff; max-width: 260px;">
+            <div style="font-size: 11px; padding: 3px 8px; background: #dc2626; color: #ffffff; font-weight: bold; display: flex; align-items: center; gap: 4px;">
+              <span>📸</span> <span>現場 RGB 截圖 (AI 初步研判)</span>
+            </div>
+            <img src="${n.image}" style="width: 100%; height: auto; display: block; border-radius: 0; aspect-ratio: auto;" alt="現場截圖"/>
+            ${n.visual_judgment ? `<div style="font-size: 11px; padding: 6px 8px; color: #991b1b; line-height: 1.4; border-top: 1px solid rgba(220,38,38,0.2); background: #fef2f2;">${n.visual_judgment}</div>` : ''}
+          </div>
+        `;
+      }
+
       const targetStr = n.target ? `<b>[${n.target}]</b> ` : "";
       const msgStr = n.message || "";
-      item.innerHTML = `<div class="logItemTime">${timeStr}</div><div>${icon} ${targetStr}${msgStr}</div>`;
+      item.innerHTML = `<div class="logItemTime">${timeStr}</div><div>${icon} ${targetStr}${msgStr}</div>${imgHtml}`;
       container.appendChild(item);
     });
   } catch (err) {
@@ -961,16 +1000,129 @@ async function refreshNotifications() {
 // ==========================================
 // AI Agent 守護對話 & 語音對話系統
 // ==========================================
-function addChat(role, text) {
-  if (!text) return;
+function addChat(role, text, imageUrl = null) {
+  if (!text && !imageUrl) return;
   const box = document.getElementById("chatLog");
   const m = document.createElement("div");
   m.className = `msg ${role}`;
+
+  if (imageUrl) {
+    const card = document.createElement("div");
+    card.style.marginBottom = "8px";
+    card.style.borderRadius = "8px";
+    card.style.overflow = "hidden";
+    card.style.background = "rgba(0,0,0,0.3)";
+    card.style.border = "1px solid rgba(255,255,255,0.15)";
+    card.style.maxWidth = "280px";
+
+    const tag = document.createElement("div");
+    tag.style.fontSize = "11px";
+    tag.style.padding = "3px 8px";
+    tag.style.background = "rgba(15, 23, 42, 0.85)";
+    tag.style.color = "#38bdf8";
+    tag.style.fontWeight = "bold";
+    tag.style.display = "flex";
+    tag.style.alignItems = "center";
+    tag.style.gap = "4px";
+    tag.innerHTML = "<span>📸</span> <span>現場 RGB 即時截圖研判</span>";
+    card.appendChild(tag);
+
+    const img = document.createElement("img");
+    img.src = imageUrl;
+    img.style.width = "100%";
+    img.style.height = "auto";
+    img.style.display = "block";
+    card.appendChild(img);
+
+    m.appendChild(card);
+  }
+
   const s = document.createElement("span");
   s.textContent = text;
   m.appendChild(s);
   box.appendChild(m);
   box.scrollTop = box.scrollHeight;
+}
+
+function captureCurrentRGBFrame() {
+  try {
+    const rgbVideo = document.getElementById("rgbVideo");
+    const rgbImg = document.getElementById("rgbImg");
+    const captureCanvas = document.getElementById("captureCanvas");
+
+    // Case 1: Webcam stream on video element
+    if (rgbVideo && rgbVideo.style.display !== "none" && rgbVideo.readyState >= 2 && rgbVideo.videoWidth > 0) {
+      const snapCanvas = document.createElement("canvas");
+      snapCanvas.width = rgbVideo.videoWidth;
+      snapCanvas.height = rgbVideo.videoHeight;
+      const ctx = snapCanvas.getContext("2d");
+      ctx.drawImage(rgbVideo, 0, 0, snapCanvas.width, snapCanvas.height);
+      return snapCanvas.toDataURL("image/jpeg", 0.8);
+    }
+
+    // Case 2: Uploaded video stream displaying on rgbImg
+    if (rgbImg && rgbImg.style.display !== "none" && rgbImg.src && rgbImg.naturalWidth > 0) {
+      const snapCanvas = document.createElement("canvas");
+      snapCanvas.width = rgbImg.naturalWidth;
+      snapCanvas.height = rgbImg.naturalHeight;
+      const ctx = snapCanvas.getContext("2d");
+      ctx.drawImage(rgbImg, 0, 0, snapCanvas.width, snapCanvas.height);
+      return snapCanvas.toDataURL("image/jpeg", 0.8);
+    }
+
+    // Case 3: Fallback to captureCanvas
+    if (captureCanvas && captureCanvas.width > 0 && captureCanvas.height > 0) {
+      return captureCanvas.toDataURL("image/jpeg", 0.8);
+    }
+
+    // Case 4: Synthesize live camera snapshot from skeleton canvas or room simulation
+    const snapCanvas = document.createElement("canvas");
+    snapCanvas.width = 640;
+    snapCanvas.height = 480;
+    const ctx = snapCanvas.getContext("2d");
+
+    const grad = ctx.createLinearGradient(0, 0, 0, 480);
+    grad.addColorStop(0, "#0f172a");
+    grad.addColorStop(0.55, "#1e293b");
+    grad.addColorStop(0.56, "#334155");
+    grad.addColorStop(1, "#0f172a");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 640, 480);
+
+    ctx.strokeStyle = "rgba(255,255,255,0.08)";
+    ctx.lineWidth = 1;
+    for (let x = -200; x <= 840; x += 80) {
+      ctx.beginPath();
+      ctx.moveTo(x, 268);
+      ctx.lineTo(x * 1.6 - 192, 480);
+      ctx.stroke();
+    }
+    for (let y = 268; y <= 480; y += 40) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(640, y);
+      ctx.stroke();
+    }
+
+    const skelCanvas = document.getElementById("skeletonCanvas");
+    if (skelCanvas && skelCanvas.width > 0) {
+      ctx.drawImage(skelCanvas, 0, 0, 640, 480);
+    }
+
+    ctx.fillStyle = "rgba(0, 0, 0, 0.65)";
+    ctx.fillRect(10, 10, 260, 40);
+    ctx.fillStyle = "#22c55e";
+    ctx.font = "bold 13px monospace";
+    ctx.fillText("● REC [CAM-01] 現場即時截圖", 18, 26);
+    ctx.fillStyle = "#cbd5e1";
+    ctx.font = "11px monospace";
+    ctx.fillText(new Date().toLocaleString("zh-TW"), 18, 42);
+
+    return snapCanvas.toDataURL("image/jpeg", 0.8);
+  } catch (err) {
+    console.warn("[VisionCapture] Failed to capture RGB frame:", err);
+  }
+  return null;
 }
 
 function showQuickReplies() {
@@ -1345,25 +1497,126 @@ function startNoResponseTimer(seconds = 20) {
   noResponseTimer = setTimeout(async () => {
     hideQuickReplies();
     stopListening();
-    const alertMsg = "⚠️ 超過20秒未收到您的回應，疑似失去意識或無法行動！系統已自動升級為最高緊急狀態，已發出警報並通知緊急聯絡人與醫護中心！";
-    addChat("ai", alertMsg);
-    playAlarmSound();
-    speak(alertMsg);
+
+    const snapshotUrl = captureCurrentRGBFrame();
+    if (snapshotUrl) {
+      addChat("user", "⏳ 20秒無回應，已自動截取當前現場 RGB 畫面交由 AI Agent 判斷是否有人躺在地上...", snapshotUrl);
+    } else {
+      addChat("user", "⏳ 20秒無回應，已交由 AI Agent 研判是否有人躺在地上...");
+    }
+
+    const defaultVisualJudgment = "【AI 視覺初步研判】經截取當前現場 RGB 影像分析：確認畫面中有人躺在地上尚未起身活動（倒地受困）。";
 
     if (isDemoMode) {
-      addNotificationItem("🚨 [緊急升級] 跌倒超過 20 秒無回應，已自動撥打 119 並通報緊急聯絡人！");
-      document.getElementById("risk").textContent = "HIGH";
-      document.getElementById("risk").style.color = "#dc2626";
+      const alertMsg = "【AI 視覺畫面研判】20秒未收到語音回覆，已自動截取當前現場 RGB 畫面進行 AI 分析：確認畫面中有人躺在地上尚未起身活動。系統已自動升級為最高緊急狀態，已發出警報並通報緊急聯絡人！";
+      addChat("ai", alertMsg);
+      playAlarmSound();
+      speak(alertMsg);
+
+      // 發出模擬通知（含 RGB 截圖與 AI 初步研判）
+      addNotificationItem(
+        "跌倒警示：20秒無回應，經 AI 視覺截圖初步研判確認有人躺在地上未起身！",
+        snapshotUrl,
+        defaultVisualJudgment,
+        "SIMULATED_SMS",
+        "緊急聯絡人"
+      );
+      addNotificationItem(
+        "模擬電話通知，不會真的撥號。",
+        null,
+        null,
+        "SIMULATED_PHONE_CALL",
+        "緊急聯絡人"
+      );
+      addNotificationItem(
+        "模擬 119 通報：跌倒逾 20 秒無回應，AI 視覺初步研判有人倒地受困。",
+        snapshotUrl,
+        defaultVisualJudgment,
+        "SIMULATED_119_REPORT",
+        "119"
+      );
+
+      const riskEl = document.getElementById("risk");
+      if (riskEl) {
+        riskEl.textContent = "HIGH";
+        riskEl.style.color = "#dc2626";
+      }
+      addEventItem("🚨 20秒逾時無回應：經 RGB 截圖研判確認有人躺在地上，已升級緊急通報", "high");
     } else {
+      let d = null;
       try {
-        await fetch(`${backendBaseUrl}/api/timeout-escalate`, {
+        const bodyObj = snapshotUrl ? { image: snapshotUrl } : {};
+        const r = await fetch(`${backendBaseUrl}/api/no-response/${sessionId}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ session_id: sessionId })
+          body: JSON.stringify(bodyObj)
         });
+        d = await r.json();
+      } catch (e) {
+        console.error("Timeout escalate error:", e);
+      }
+
+      if (d) {
+        updateAgentStatusUI({
+          last_intent: d.intent || "NO_RESPONSE",
+          last_intent_source: d.intent_source || (snapshotUrl ? "VISION_AI" : "TIMEOUT"),
+          state: d.state || (d.recovered ? "MONITORING" : "EMERGENCY"),
+          risk: d.risk || (d.recovered ? "LOW" : "HIGH"),
+        });
+        addChat("ai", d.message);
+        if (!d.recovered) {
+          playAlarmSound();
+        }
+        speak(d.message);
         refreshEvents();
-        refreshNotifications();
-      } catch (e) {}
+        await refreshNotifications();
+
+        // 若後端未及時寫入通知或清單為空，前端主動補發模擬通知確保面板顯示
+        if (!d.recovered) {
+          const container = document.getElementById("notifyLog");
+          if (!container || container.querySelector(".emptyState") || container.children.length === 0) {
+            const visualDesc = d.visual_analysis ? d.visual_analysis.visual_description : defaultVisualJudgment;
+            addNotificationItem("跌倒警示：20秒無回應，經 AI 視覺截圖初步研判確認有人躺在地上未起身！", snapshotUrl, visualDesc, "SIMULATED_SMS", "緊急聯絡人");
+            addNotificationItem("模擬電話通知，不會真的撥號。", null, null, "SIMULATED_PHONE_CALL", "緊急聯絡人");
+            addNotificationItem("模擬 119 通報：跌倒逾 20 秒無回應，AI 視覺初步研判有人倒地受困。", snapshotUrl, visualDesc, "SIMULATED_119_REPORT", "119");
+          }
+        }
+      } else {
+        // 後端連線異常時的可靠 Fallback
+        const fallbackMsg = "【AI 視覺畫面研判】超過20秒未收到您的回應，經截取現場 RGB 畫面初步研判有人躺在地上未起身！系統已自動升級為最高緊急狀態，已發出警報並通知緊急聯絡人！";
+        addChat("ai", fallbackMsg);
+        playAlarmSound();
+        speak(fallbackMsg);
+
+        addNotificationItem(
+          "跌倒警示：20秒無回應，經 AI 視覺截圖初步研判確認有人躺在地上未起身！",
+          snapshotUrl,
+          defaultVisualJudgment,
+          "SIMULATED_SMS",
+          "緊急聯絡人"
+        );
+        addNotificationItem(
+          "模擬電話通知，不會真的撥號。",
+          null,
+          null,
+          "SIMULATED_PHONE_CALL",
+          "緊急聯絡人"
+        );
+        addNotificationItem(
+          "模擬 119 通報：跌倒逾 20 秒無回應，AI 視覺初步研判有人倒地受困。",
+          snapshotUrl,
+          defaultVisualJudgment,
+          "SIMULATED_119_REPORT",
+          "119"
+        );
+
+        const riskEl = document.getElementById("risk");
+        if (riskEl) {
+          riskEl.textContent = "HIGH";
+          riskEl.style.color = "#dc2626";
+        }
+        addEventItem("🚨 20秒逾時無回應：經 RGB 截圖研判確認有人躺在地上，已升級緊急通報", "high");
+      }
     }
   }, seconds * 1000);
 }

@@ -641,3 +641,22 @@ canvas {
   border: 1px solid #0284c7;
 }
 
+.notifyImgCard {
+  margin-top: 8px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid rgba(220, 38, 38, 0.35);
+  background: #ffffff;
+  max-width: 270px;
+  box-shadow: 0 2px 6px rgba(220, 38, 38, 0.12);
+}
+
+.notifyImgCard img {
+  width: 100% !important;
+  height: auto !important;
+  aspect-ratio: auto !important;
+  border-radius: 0 !important;
+  display: block !important;
+  object-fit: contain !important;
+}
+
