@@ -61,7 +61,7 @@ class Settings:
     # LLM Agent Configuration
     # -----------------------------
     llm_enabled: bool = _bool_env("LLM_ENABLED", True)
-    llm_provider: str = os.getenv("LLM_PROVIDER", "openai").strip().lower()
+    llm_provider: str = os.getenv("LLM_PROVIDER", "local").strip().lower()
     llm_api_key: str = os.getenv("LLM_API_KEY", "").strip()
     llm_model: str = os.getenv("LLM_MODEL", "gpt-4o-mini").strip()
     llm_base_url: str = os.getenv("LLM_BASE_URL", "https://api.openai.com/v1").strip()

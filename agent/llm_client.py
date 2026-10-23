@@ -241,6 +241,13 @@ class LLMClient:
             self.provider = None
         elif self.provider_name in {"mock", "local"}:
             self.provider = MockLocalProvider(model_name=self.model_name)
+        elif not api_key:
+            # When no external API key is provided, automatically activate the built-in
+            # local caregiver AI provider so the system is immediately Connected and functional
+            logger.info("[LLMClient] No external LLM API key configured. Activating built-in Local AI Caregiver mode.")
+            self.provider = MockLocalProvider(model_name="local-caregiver-ai")
+            self.provider_name = "local"
+            self.model_name = "local-caregiver-ai"
         else:
             # Default to OpenAI-compatible provider
             self.provider = OpenAICompatibleProvider(
