@@ -219,7 +219,13 @@ document.getElementById("connectBackendBtn").onclick = async () => {
     console.warn("Connect attempt error:", err);
     const isTimeout = err.name === "AbortError";
     const reason = isTimeout ? "連線逾時（伺服器未在 6 秒內回應）" : (err.message || "連線遭拒");
-    alert(`無法連線至 ${backendBaseUrl} (${reason})。\n\n請確認：\n1. 本機後端是否已啟動（執行 python app.py）\n2. 伺服器是否正常監聽在 http://127.0.0.1:8000`);
+
+    let mixedContentTip = "";
+    if (location.protocol === "https:" && backendBaseUrl.startsWith("http://")) {
+      mixedContentTip = `\n\n💡 關鍵原因：\n您目前開啟的是 HTTPS 的 GitHub Pages 雲端頁面。現代瀏覽器（Chrome/Edge）基於安全機制，會主動封鎖 HTTPS 存取未加密的本地 http://127.0.0.1（Mixed Content / Private Network 限制）。\n\n✅ 解決方式：\n請直接在瀏覽器網址列開啟本機端網址：\n👉 http://127.0.0.1:8000/\n即可正常連接本機 AI 引擎！`;
+    }
+
+    alert(`無法連線至 ${backendBaseUrl} (${reason})。\n\n請確認：\n1. 本機後端是否已啟動（執行 start_server.bat 或 python -m uvicorn app:app）\n2. 伺服器是否正常監聽在 http://127.0.0.1:8000${mixedContentTip}`);
     badge.textContent = "連線失敗 (維持體驗模式)";
     badge.style.background = "#b91c1c";
     isDemoMode = true;
