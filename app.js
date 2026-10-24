@@ -532,7 +532,7 @@ function startFrameLoop() {
 
     const now = Date.now();
     if (isFrameInFlight) {
-      if (now - frameInFlightTimestamp > 400) {
+      if (now - frameInFlightTimestamp > 250) {
         isFrameInFlight = false;
       } else {
         return; // 前幀未返回，略過避免緩衝堆積
@@ -541,7 +541,7 @@ function startFrameLoop() {
 
     if (ws.bufferedAmount && ws.bufferedAmount > 0) return;
 
-    const maxW = 480;
+    const maxW = 400;
     const vw = video.videoWidth || 640;
     const vh = video.videoHeight || 480;
     const scale = Math.min(1.0, maxW / vw);
@@ -560,7 +560,7 @@ function startFrameLoop() {
     frameInFlightTimestamp = now;
 
     try {
-      const blob = await new Promise(resolve => capture.toBlob(resolve, "image/jpeg", 0.6));
+      const blob = await new Promise(resolve => capture.toBlob(resolve, "image/jpeg", 0.5));
       if (!blob || !ws || ws.readyState !== WebSocket.OPEN || !isSourceRunning) {
         isFrameInFlight = false;
         return;
