@@ -378,8 +378,8 @@ async function sendFrame() {
 
   const now = Date.now();
   if (isFrameInFlight) {
-    if (now - frameInFlightTimestamp > 400) {
-      // 超時保護：若伺服器超過 400ms 未回應，重設標誌避免死鎖
+    if (now - frameInFlightTimestamp > 250) {
+      // 超時保護：若伺服器超過 250ms 未回應，重設標誌避免死鎖
       isFrameInFlight = false;
     } else {
       return; // 前一幀推論尚未回傳，直接略過此訊框以保持畫面 100% 同步
@@ -390,8 +390,8 @@ async function sendFrame() {
     return; // WebSocket 傳輸緩衝區尚未清空，跳過本幀避免佇列阻塞
   }
 
-  // 智慧等比縮放至最大寬度 480 (大幅壓低編碼與傳輸耗時至 2ms 內，徹底消除延遲)
-  const maxW = 480;
+  // 智慧等比縮放至最大寬度 400 (大幅壓低編碼與傳輸耗時至 2ms 內，徹底消除延遲)
+  const maxW = 400;
   const vw = video.videoWidth || 640;
   const vh = video.videoHeight || 480;
   const scale = Math.min(1.0, maxW / vw);
@@ -411,7 +411,7 @@ async function sendFrame() {
 
   try {
     const blob = await new Promise(resolve =>
-      capture.toBlob(resolve, "image/jpeg", 0.6)
+      capture.toBlob(resolve, "image/jpeg", 0.5)
     );
 
     if (!blob || !ws || ws.readyState !== WebSocket.OPEN || !isSourceRunning) {

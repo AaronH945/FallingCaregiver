@@ -232,6 +232,32 @@ def notifications(
         "notifications": rows[-20:]
     }
 
+def _process_client_frame(data: bytes, session_id: str):
+    jpg = np.frombuffer(data, dtype=np.uint8)
+    frame = cv2.imdecode(jpg, cv2.IMREAD_COLOR)
+    if frame is None:
+        return None
+    h, w = frame.shape[:2]
+    if w > 480:
+        scale = 480.0 / w
+        frame = cv2.resize(frame, (480, int(h * scale)), interpolation=cv2.INTER_LINEAR)
+    pose = pose_engine.infer(frame)
+    analysis = sessions.add_pose(session_id, pose.keypoints)
+    return int(frame.shape[1]), int(frame.shape[0]), pose, analysis
+
+
+def _process_video_frame(frame: np.ndarray, session_id: str):
+    h, w = frame.shape[:2]
+    if w > 480:
+        scale = 480.0 / w
+        frame = cv2.resize(frame, (480, int(h * scale)), interpolation=cv2.INTER_LINEAR)
+    pose = pose_engine.infer(frame)
+    analysis = sessions.add_pose(session_id, pose.keypoints)
+    _, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 55])
+    frame_b64 = "data:image/jpeg;base64," + base64.b64encode(buf).decode("utf-8")
+    return int(frame.shape[1]), int(frame.shape[0]), pose, analysis, frame_b64
+
+
 @app.websocket("/ws/infer/{session_id}")
 async def infer_ws(
     websocket: WebSocket,
@@ -260,43 +286,18 @@ async def infer_ws(
             else:
                 break
 
-            jpg = np.frombuffer(
-                data,
-                dtype=np.uint8
-            )
-
-            frame = cv2.imdecode(
-                jpg,
-                cv2.IMREAD_COLOR
-            )
-
-            if frame is None:
-                await websocket.send_json({
-                    "error": "Cannot decode frame"
-                })
+            res = await asyncio.to_thread(_process_client_frame, data, session_id)
+            if res is None:
+                await websocket.send_json({"error": "Cannot decode frame"})
                 continue
 
-            h, w = frame.shape[:2]
-            if w > 480:
-                scale = 480.0 / w
-                frame = cv2.resize(frame, (480, int(h * scale)), interpolation=cv2.INTER_LINEAR)
-
-            pose = await asyncio.to_thread(
-                pose_engine.infer,
-                frame
-            )
-
-            analysis = sessions.add_pose(
-                session_id,
-                pose.keypoints
-            )
-
+            fw, fh, pose, analysis = res
             await websocket.send_json({
                 "pose_detected": pose.detected,
                 "keypoints": pose.display_points,
                 "connections": COCO17_CONNECTIONS,
-                "frame_width": int(frame.shape[1]),
-                "frame_height": int(frame.shape[0]),
+                "frame_width": fw,
+                "frame_height": fh,
                 **analysis,
             })
 
@@ -328,6 +329,9 @@ async def stream_video_to_ws(session_id: str, video_path: str):
         fps = 25.0
     frame_delay = 1.0 / fps
 
+    start_wall_time = asyncio.get_event_loop().time()
+    frame_idx = 0
+
     try:
         while cap.isOpened():
             if active_websockets.get(session_id) != ws:
@@ -336,35 +340,42 @@ async def stream_video_to_ws(session_id: str, video_path: str):
             ret, frame = cap.read()
             if not ret:
                 break
+            frame_idx += 1
 
-            h, w = frame.shape[:2]
-            if w > 480:
-                scale = 480.0 / w
-                frame = cv2.resize(frame, (480, int(h * scale)))
-
-            t_start = asyncio.get_event_loop().time()
-            pose = await asyncio.to_thread(pose_engine.infer, frame)
-            analysis = sessions.add_pose(session_id, pose.keypoints)
-
-            _, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 60])
-            frame_b64 = "data:image/jpeg;base64," + base64.b64encode(buf).decode("utf-8")
+            # 全面卸載至工作執行緒，維持事件迴圈零阻塞
+            res = await asyncio.to_thread(_process_video_frame, frame, session_id)
+            fw, fh, pose, analysis, frame_b64 = res
 
             try:
                 await ws.send_json({
                     "pose_detected": pose.detected,
                     "keypoints": pose.display_points,
                     "connections": COCO17_CONNECTIONS,
-                    "frame_width": int(frame.shape[1]),
-                    "frame_height": int(frame.shape[0]),
+                    "frame_width": fw,
+                    "frame_height": fh,
                     "frame_image": frame_b64,
                     **analysis,
                 })
             except Exception:
                 break
 
-            cost = asyncio.get_event_loop().time() - t_start
-            sleep_time = max(0.001, frame_delay - cost)
-            await asyncio.sleep(sleep_time)
+            # 真實時鐘同步（Real-time Wall Clock Sync）：確保影片永遠維持 1.0x 原速，絕不變慢播
+            now = asyncio.get_event_loop().time()
+            target_time = frame_idx * frame_delay
+            drift = (now - start_wall_time) - target_time
+
+            if drift > frame_delay:
+                # 若運算稍慢落後於真實時間，以 cap.grab() 極速跳過中間影格追趕原速，杜絕累積慢動作
+                skip_frames = min(int(drift / frame_delay), 4)
+                for _ in range(skip_frames):
+                    if not cap.grab():
+                        break
+                    frame_idx += 1
+            elif drift < 0:
+                # 若運算超前，等待對應時間維持自然視訊幀率
+                await asyncio.sleep(min(-drift, frame_delay))
+            else:
+                await asyncio.sleep(0.001)
 
         if active_websockets.get(session_id) == ws:
             try:
