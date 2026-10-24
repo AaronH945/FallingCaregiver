@@ -215,7 +215,7 @@ class YOLOPoseEngine:
             source=frame_bgr,
             verbose=False,
             conf=self.conf,
-            imgsz=640,
+            imgsz=480,
         )
         if not results or results[0].keypoints is None:
             return _empty_result()

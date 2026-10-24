@@ -278,7 +278,7 @@ async def infer_ws(
             h, w = frame.shape[:2]
             if w > 480:
                 scale = 480.0 / w
-                frame = cv2.resize(frame, (480, int(h * scale)), interpolation=cv2.INTER_AREA)
+                frame = cv2.resize(frame, (480, int(h * scale)), interpolation=cv2.INTER_LINEAR)
 
             pose = await asyncio.to_thread(
                 pose_engine.infer,
