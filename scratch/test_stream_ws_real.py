@@ -31,8 +31,10 @@ async def main():
                for i, m in enumerate(msgs64) if m.get("event") or m.get("voice_prompt")]
     max_p64 = max((m.get("prediction", {}).get("fall_probability", 0.0) for m in msgs64), default=0.0)
     finished64 = any(m.get("video_finished") for m in msgs64)
-    print(f"video (64): msgs={len(msgs64)}, max_p={max_p64:.4f}, falls={falls64}, finished={finished64}", flush=True)
+    missing_rgb64 = sum(1 for m in msgs64 if not m.get("video_finished") and not m.get("frame_image"))
+    print(f"video (64): msgs={len(msgs64)}, missing_rgb={missing_rgb64}, max_p={max_p64:.4f}, falls={falls64}, finished={finished64}", flush=True)
     assert finished64, "video (64) should finish"
+    assert missing_rgb64 == 0, f"Every frame must carry frame_image! missing={missing_rgb64}"
     assert len(falls64) >= 1, f"Real fall in video (64) MUST trigger alarm! max_p={max_p64:.4f}"
 
     print("=== Testing real stream_video_to_ws on video (10).avi ===")
@@ -40,7 +42,9 @@ async def main():
     falls10 = [(i, m.get("prediction", {}).get("fall_probability"), m.get("voice_prompt"))
                for i, m in enumerate(msgs10) if m.get("event") or m.get("voice_prompt")]
     max_p10 = max((m.get("prediction", {}).get("fall_probability", 0.0) for m in msgs10), default=0.0)
-    print(f"video (10): msgs={len(msgs10)}, max_p={max_p10:.4f}, falls={falls10}", flush=True)
+    missing_rgb10 = sum(1 for m in msgs10 if not m.get("video_finished") and not m.get("frame_image"))
+    print(f"video (10): msgs={len(msgs10)}, missing_rgb={missing_rgb10}, max_p={max_p10:.4f}, falls={falls10}", flush=True)
+    assert missing_rgb10 == 0, f"Every frame must carry frame_image! missing={missing_rgb10}"
     assert len(falls10) >= 1, f"Real fall in video (10) MUST trigger alarm! max_p={max_p10:.4f}"
 
     print("\n✅ REAL STREAM_VIDEO_TO_WS TESTS PASSED!")
