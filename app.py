@@ -246,15 +246,17 @@ def _process_client_frame(data: bytes, session_id: str):
     return int(frame.shape[1]), int(frame.shape[0]), pose, analysis
 
 
-def _process_video_frame(frame: np.ndarray, session_id: str):
+def _process_video_frame(frame: np.ndarray, session_id: str, encode_image: bool = True):
     h, w = frame.shape[:2]
     if w > 480:
         scale = 480.0 / w
         frame = cv2.resize(frame, (480, int(h * scale)), interpolation=cv2.INTER_LINEAR)
     pose = pose_engine.infer(frame)
     analysis = sessions.add_pose(session_id, pose.keypoints)
-    _, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 55])
-    frame_b64 = "data:image/jpeg;base64," + base64.b64encode(buf).decode("utf-8")
+    frame_b64 = None
+    if encode_image or analysis.get("event") or analysis.get("voice_prompt"):
+        _, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 55])
+        frame_b64 = "data:image/jpeg;base64," + base64.b64encode(buf).decode("utf-8")
     return int(frame.shape[1]), int(frame.shape[0]), pose, analysis, frame_b64
 
 
@@ -329,7 +331,8 @@ async def stream_video_to_ws(session_id: str, video_path: str):
         fps = 25.0
     frame_delay = 1.0 / fps
 
-    start_wall_time = asyncio.get_event_loop().time()
+    loop = asyncio.get_running_loop()
+    start_wall_time = loop.time()
     frame_idx = 0
 
     try:
@@ -342,40 +345,42 @@ async def stream_video_to_ws(session_id: str, video_path: str):
                 break
             frame_idx += 1
 
-            # 全面卸載至工作執行緒，維持事件迴圈零阻塞
-            res = await asyncio.to_thread(_process_video_frame, frame, session_id)
+            now_before = loop.time()
+            drift_before = (now_before - start_wall_time) - (frame_idx * frame_delay)
+            should_encode = (frame_idx <= 2) or (drift_before <= frame_delay * 2.0)
+
+            # 全面卸載至工作執行緒，維持事件迴圈零阻塞；所有影格皆完整送入骨架與 UAGF 推論（絕不跳幀丟失時序）
+            res = await asyncio.to_thread(_process_video_frame, frame, session_id, should_encode)
             fw, fh, pose, analysis, frame_b64 = res
 
+            # 排除第 1 幀模型/CUDA 暖機時間造成的永久時鐘落後
+            now_after = loop.time()
+            if frame_idx == 1 or (frame_idx <= 12 and (now_after - start_wall_time) - (frame_idx * frame_delay) > 0.25):
+                start_wall_time = now_after - (frame_idx * frame_delay)
+
+            payload = {
+                "pose_detected": pose.detected,
+                "keypoints": pose.display_points,
+                "connections": COCO17_CONNECTIONS,
+                "frame_width": fw,
+                "frame_height": fh,
+                **analysis,
+            }
+            if frame_b64 is not None:
+                payload["frame_image"] = frame_b64
+
             try:
-                await ws.send_json({
-                    "pose_detected": pose.detected,
-                    "keypoints": pose.display_points,
-                    "connections": COCO17_CONNECTIONS,
-                    "frame_width": fw,
-                    "frame_height": fh,
-                    "frame_image": frame_b64,
-                    **analysis,
-                })
+                if frame_b64 is not None or analysis.get("event") or analysis.get("voice_prompt") or frame_idx % 3 == 0:
+                    await ws.send_json(payload)
             except Exception:
                 break
 
-            # 真實時鐘同步（Real-time Wall Clock Sync）：確保影片永遠維持 1.0x 原速，絕不變慢播
-            now = asyncio.get_event_loop().time()
-            target_time = frame_idx * frame_delay
-            drift = (now - start_wall_time) - target_time
-
-            if drift > frame_delay:
-                # 若運算稍慢落後於真實時間，以 cap.grab() 極速跳過中間影格追趕原速，杜絕累積慢動作
-                skip_frames = min(int(drift / frame_delay), 4)
-                for _ in range(skip_frames):
-                    if not cap.grab():
-                        break
-                    frame_idx += 1
-            elif drift < 0:
-                # 若運算超前，等待對應時間維持自然視訊幀率
+            # 維持不超速的原速播放上限（若推論超前才 sleep，落後時絕不使用 cap.grab 丟棄影格）
+            drift = (loop.time() - start_wall_time) - (frame_idx * frame_delay)
+            if drift < 0:
                 await asyncio.sleep(min(-drift, frame_delay))
             else:
-                await asyncio.sleep(0.001)
+                await asyncio.sleep(0)
 
         if active_websockets.get(session_id) == ws:
             try:
@@ -393,6 +398,16 @@ async def stream_video_to_ws(session_id: str, video_path: str):
         cap.release()
 
 
+async def _cancel_video_task(session_id: str):
+    old_task = video_tasks.pop(session_id, None)
+    if old_task and not old_task.done():
+        old_task.cancel()
+        try:
+            await old_task
+        except (asyncio.CancelledError, Exception):
+            pass
+
+
 @app.post("/api/video/{session_id}")
 async def upload_and_play_video(
     session_id: str,
@@ -405,8 +420,9 @@ async def upload_and_play_video(
     with open(temp_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
 
-    if session_id in video_tasks and not video_tasks[session_id].done():
-        video_tasks[session_id].cancel()
+    await _cancel_video_task(session_id)
+    sessions.reset(session_id)
+    pose_engine.reset()
 
     task = asyncio.create_task(stream_video_to_ws(session_id, str(temp_path)))
     video_tasks[session_id] = task
@@ -415,9 +431,10 @@ async def upload_and_play_video(
 
 
 @app.post("/api/stop-video/{session_id}")
-def stop_video(session_id: str):
-    if session_id in video_tasks and not video_tasks[session_id].done():
-        video_tasks[session_id].cancel()
+async def stop_video(session_id: str):
+    await _cancel_video_task(session_id)
+    sessions.reset(session_id)
+    pose_engine.reset()
     return {"status": "stopped"}
 
 

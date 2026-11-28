@@ -207,7 +207,8 @@ document.getElementById("startCam").onclick = async () => {
   try {
     document.getElementById("rgbImg").style.display = "none";
     document.getElementById("rgbVideo").style.display = "block";
-    fetch(`/api/stop-video/${sessionId}`, { method: 'POST' }).catch(() => {});
+    await fetch(`/api/stop-video/${sessionId}`, { method: 'POST' }).catch(() => {});
+    resetLiveMetricsUI();
 
     await video.play();
     isSourceRunning = true;
@@ -246,7 +247,20 @@ if (videoFile) {
   };
 }
 
+function resetLiveMetricsUI() {
+  lastFallAlarmTimestamp = 0;
+  const adlEl = document.getElementById("adlP");
+  const fallEl = document.getElementById("fallP");
+  const riskEl = document.getElementById("risk");
+  const groundEl = document.getElementById("ground");
+  if (adlEl) adlEl.textContent = "100%";
+  if (fallEl) fallEl.textContent = "0%";
+  if (riskEl) riskEl.textContent = "LOW";
+  if (groundEl) groundEl.textContent = "0.0s";
+}
+
 function uploadAndProcessVideo(f) {
+  resetLiveMetricsUI();
   const badge = document.getElementById("statusBadge");
   const sizeMB = (f.size / (1024 * 1024)).toFixed(1);
   badge.textContent = `準備上傳 (${sizeMB} MB)...`;
@@ -350,6 +364,7 @@ function stopSource(notifyServer = true) {
     noResponseTimer = null;
   }
   hideQuickReplies();
+  resetLiveMetricsUI();
 
   if (notifyServer && sessionId) {
     fetch(`/api/stop-video/${sessionId}`, { method: 'POST' }).catch(() => {});

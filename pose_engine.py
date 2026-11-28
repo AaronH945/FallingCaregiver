@@ -109,6 +109,10 @@ class MMPoseEngine:
         self.det_interval = 8  # Re-detect every 8 frames to re-verify box, or immediately if lost
         print(f"[MMPoseEngine] MMPose ({cfg.stem}) + RTMDet successfully initialized and ready.")
 
+    def reset(self):
+        self.last_box = None
+        self.frames_since_det = 0
+
     def infer(self, frame_bgr: np.ndarray) -> PoseResult:
         from mmengine.registry import init_default_scope
         from mmpose.apis import inference_topdown
@@ -276,3 +280,7 @@ class PoseEngine:
 
     def infer(self, frame_bgr: np.ndarray) -> PoseResult:
         return self.engine.infer(frame_bgr)
+
+    def reset(self):
+        if hasattr(self.engine, "reset"):
+            self.engine.reset()

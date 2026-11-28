@@ -52,6 +52,14 @@ class SessionManager:
             )
         return self.sessions[session_id]
 
+    def reset(self, session_id: str) -> SessionState:
+        """Reset transient stream/detection state when starting or switching a video/camera source."""
+        maxlen = settings.uagf_window_size or 300
+        self.sessions[session_id] = SessionState(
+            frames=deque(maxlen=maxlen)
+        )
+        return self.sessions[session_id]
+
     def get_event_context(self, session_id: str) -> dict:
         """
         Builds the structured Fall Event Context sent to FallResponseAgent and LLM.
@@ -168,15 +176,45 @@ class SessionManager:
                     "summary": s.latest_summary,
                 }
         else:
-            # When someone just enters after room was empty (absence >= 4 frames):
-            if s.absence_streak >= 4:
+            # When someone just enters after room was empty (absence >= 4 frames),
+            # or at the very start of a stream when person is near an edge:
+            is_edge_now, _ = self._check_edge_condition(pose)
+            if s.absence_streak >= 4 or (len(s.frames) == 0 and is_edge_now):
                 # Clear stale empty frames to eliminate artificial zero-jump velocity transients
                 s.frames.clear()
                 s.entering_mode = True
                 s.active_fall = False
             s.absence_streak = 0
+
+            # Wait for hips to enter the frame before seeding an empty buffer from an edge-truncated pose,
+            # because UAGF's normalize_joint falls back to center=(0,0) when both hips are missing.
+            has_hips = isinstance(pose, np.ndarray) and pose.shape == (17, 3) and (
+                pose[11, 2] > 0.20 or pose[12, 2] > 0.20
+            )
+            if len(s.frames) == 0 and is_edge_now and not has_hips:
+                s.entering_mode = True
+                s.latest_summary = "偵測到人員自畫面邊緣進入，等待完整姿態進入監控區域。"
+                pred = {
+                    "label": "ADL",
+                    "adl_probability": 1.0,
+                    "fall_probability": 0.0,
+                    "raw_label": "BUFFERING_ENTRY",
+                    "source": "WEB",
+                }
+                s.latest_prediction = pred
+                return {
+                    "prediction": pred,
+                    "active_fall": False,
+                    "risk": "LOW",
+                    "ground_time_sec": 0.0,
+                    "voice_prompt": None,
+                    "event": None,
+                    "notifications": [],
+                    "summary": s.latest_summary,
+                }
+
             s.presence_streak += 1
-            if s.presence_streak >= 15:
+            if s.presence_streak >= 25:
                 s.entering_mode = False
 
         s.frames.append(pose)
@@ -229,26 +267,39 @@ class SessionManager:
         label = str(pred.get("label", "ADL"))
         now = monotonic()
 
-        # Check edge entry false alarm condition
+        # Check edge entry & upright posture false alarm conditions
         is_edge, edge_reason = self._check_edge_condition(pose)
-        is_upright = self._is_posture_upright(s)
-        is_new_entry = s.entering_mode or (s.presence_streak < 12)
+        is_upright = self._is_posture_upright(s, window=10)
+        is_upright_recent = self._is_posture_upright(s, window=5)
+        is_new_entry = s.entering_mode or (s.presence_streak < 25)
+        suppressed = False
 
         if label == "FALL":
-            # Suppress edge entry false alarms:
+            # Suppress false fall alarms when:
             # 1. Person is upright while entering or near edge (walking in)
-            # 2. Person newly entered scene within 8 frames and body is clipped by edge
-            should_suppress = (
+            # 2. Person newly entered scene and body is clipped by edge
+            # 3. During startup/entry stabilization (< 40 frames), person is clearly standing upright
+            should_suppress_edge = (
                 ((is_edge or is_new_entry) and is_upright) or
-                (is_new_entry and is_edge and s.presence_streak < 8)
+                (is_new_entry and is_edge and s.presence_streak < 15)
             )
-            if should_suppress:
+            in_startup_window = (len(s.frames) < 40) or (s.presence_streak < 40)
+            should_suppress_upright = (
+                (not s.active_fall) and in_startup_window and is_upright and is_upright_recent
+            )
+
+            if should_suppress_edge or should_suppress_upright:
+                suppressed = True
                 label = "ADL"
                 pred["label"] = "ADL"
-                pred["raw_label"] = f"EDGE_ENTRY_SUPPRESSED ({edge_reason or 'ENTERING'})"
+                if should_suppress_edge:
+                    pred["raw_label"] = f"EDGE_ENTRY_SUPPRESSED ({edge_reason or 'ENTERING'})"
+                    s.latest_summary = "偵測到人員自畫面邊緣進入，過濾邊緣干擾並維持正常監控。"
+                else:
+                    pred["raw_label"] = "UPRIGHT_POSTURE_SUPPRESSED"
+                    s.latest_summary = "受測者目前為直立姿態，過濾短時誤判並維持正常監控。"
                 pred["fall_probability"] = min(p, 0.35)
                 pred["adl_probability"] = max(1.0 - pred["fall_probability"], 0.65)
-                s.latest_summary = "偵測到人員自畫面邊緣進入，過濾邊緣干擾並維持正常監控。"
 
         event = None
         voice_prompt = None
@@ -298,7 +349,7 @@ class SessionManager:
         else:
             # Model classified as ADL: check for recovery
             threshold = settings.fall_threshold or float(pred.get("decision_threshold", 0.55))
-            if s.active_fall:
+            if s.active_fall and not suppressed and not str(pred.get("raw_label", "")).startswith(("EDGE_ENTRY_SUPPRESSED", "UPRIGHT_POSTURE_SUPPRESSED")):
                 if self._is_posture_upright(s) and p < threshold:
                     s.active_fall = False
                     s.risk = "LOW"
@@ -392,11 +443,11 @@ class SessionManager:
         return False, ""
 
     @staticmethod
-    def _is_posture_upright(s: SessionState) -> bool:
+    def _is_posture_upright(s: SessionState, window: int = 10) -> bool:
         if not s.frames:
             return False
-        # Examine the most recent 10 frames to confirm stability
-        recent = list(s.frames)[-10:]
+        # Examine the most recent N frames to confirm stability
+        recent = list(s.frames)[-window:]
         upright_count = 0
         valid_frames = 0
         for pose in recent:
@@ -407,13 +458,18 @@ class SessionManager:
                 continue
             valid_frames += 1
 
-            # Torso: shoulders (5, 6) vs hips (11, 12)
-            shoulders_y = (pose[5, 1] + pose[6, 1]) / 2.0
-            hips_y = (pose[11, 1] + pose[12, 1]) / 2.0
+            # Torso: use only confident shoulders (5, 6) and hips (11, 12)
+            sh_idx = [i for i in (5, 6) if pose[i, 2] > 0.20]
+            hp_idx = [i for i in (11, 12) if pose[i, 2] > 0.20]
+            if not sh_idx or not hp_idx:
+                continue
+            shoulders_y = float(np.mean(pose[sh_idx, 1]))
+            hips_y = float(np.mean(pose[hp_idx, 1]))
             torso_dy = hips_y - shoulders_y
 
             # Head (nose 0, or eyes 1, 2)
-            nose_y = pose[0, 1] if pose[0, 2] > 0.2 else (pose[1, 1] + pose[2, 1]) / 2.0
+            hd_idx = [i for i in (0, 1, 2) if pose[i, 2] > 0.20]
+            nose_y = float(np.mean(pose[hd_idx, 1])) if hd_idx else shoulders_y
 
             # Body bounding box
             vis = pose[conf > 0.2]
