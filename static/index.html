@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
-  <title>UP-Fall UAGF 智慧跌倒監控 AI Agent</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261023_rgbnotify"/>
+  <title>人本 x 智慧 X 跌倒監控 x AI Agent</title>
+  <link rel="stylesheet" href="/static/styles.css?v=20261218_models"/>
 </head>
 <body>
 <header>
   <div>
-    <h1>UP-Fall UAGF 智慧跌倒監控 AI Agent</h1>
+    <h1>人本 x 智慧 X 跌倒監控 x AI Agent</h1>
     <div class="subtitle">Webcam / Video · RGB · Skeleton · Voice Agent · Event Log</div>
   </div>
   <div class="badge" id="statusBadge">初始化中</div>
@@ -17,7 +17,7 @@
 
 <main>
   <section class="controls card">
-    <div>
+    <div class="controlsActions">
       <button id="startCam">📷 使用 Webcam</button>
 
       <button id="uploadBtn" type="button" class="fileBtn">
@@ -33,6 +33,14 @@
       <button id="stopBtn">
         ⏹ 停止
       </button>
+
+      <div class="modelSelector">
+        <label for="modelSelect">權重模型</label>
+        <select id="modelSelect" aria-label="UAGF 權重模型選擇">
+          <option value="le2i">Le2i (載入中...)</option>
+        </select>
+        <span id="modelThresholdBadge" class="modelThresholdBadge">門檻 --</span>
+      </div>
     </div>
 
     <div class="metrics">
@@ -188,6 +196,6 @@
   </section>
 </main>
 
-<script src="/static/app.js?v=20261023_fallprob"></script>
+<script src="/static/app.js?v=20261218_ws_sync"></script>
 </body>
 </html>

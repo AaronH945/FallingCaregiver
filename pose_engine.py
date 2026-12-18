@@ -106,15 +106,21 @@ class MMPoseEngine:
         self.detector = DetInferencer(model=det_model, device=self.device, show_progress=False)
         self.last_box = None
         self.frames_since_det = 0
-        self.det_interval = 8  # Re-detect every 8 frames to re-verify box, or immediately if lost
+        self.det_interval = 25  # Re-detect every 25 frames to re-verify box, or immediately if lost
+        self._active_scope = "mmdet"
         print(f"[MMPoseEngine] MMPose ({cfg.stem}) + RTMDet successfully initialized and ready.")
+
+    def _ensure_scope(self, scope: str):
+        if self._active_scope != scope:
+            from mmengine.registry import init_default_scope
+            init_default_scope(scope)
+            self._active_scope = scope
 
     def reset(self):
         self.last_box = None
         self.frames_since_det = 0
 
     def infer(self, frame_bgr: np.ndarray) -> PoseResult:
-        from mmengine.registry import init_default_scope
         from mmpose.apis import inference_topdown
 
         h, w = frame_bgr.shape[:2]
@@ -125,42 +131,43 @@ class MMPoseEngine:
             or self.frames_since_det >= self.det_interval
         )
 
-        if need_detection:
-            init_default_scope("mmdet")
-            pred = self.detector(frame_bgr, return_vis=False)["predictions"][0]
+        with torch.inference_mode():
+            if need_detection:
+                self._ensure_scope("mmdet")
+                pred = self.detector(frame_bgr, return_vis=False)["predictions"][0]
 
-            boxes = np.asarray(pred["bboxes"], dtype=np.float32).reshape(-1, 4)
-            scores = np.asarray(pred["scores"], dtype=np.float32)
-            labels = np.asarray(pred["labels"])
+                boxes = np.asarray(pred["bboxes"], dtype=np.float32).reshape(-1, 4)
+                scores = np.asarray(pred["scores"], dtype=np.float32)
+                labels = np.asarray(pred["labels"])
 
-            # Label 0 is 'person' in COCO
-            keep = (labels == 0) & (scores >= self.det_threshold) & np.isfinite(boxes).all(axis=1)
-            boxes, scores = boxes[keep], scores[keep]
+                # Label 0 is 'person' in COCO
+                keep = (labels == 0) & (scores >= self.det_threshold) & np.isfinite(boxes).all(axis=1)
+                boxes, scores = boxes[keep], scores[keep]
 
-            if not len(boxes):
-                self.last_box = None
+                if not len(boxes):
+                    self.last_box = None
+                    self.frames_since_det = 0
+                    return _empty_result()
+
+                # Primary person selection by box area & score
+                area = np.maximum(boxes[:, 2] - boxes[:, 0], 0) * np.maximum(boxes[:, 3] - boxes[:, 1], 0)
+                rank = 0.7 * area / max(float(area.max()), 1.0) + 0.3 * scores
+                i = int(rank.argmax())
+                chosen_box = boxes[i:i+1]
+                self.last_box = chosen_box
                 self.frames_since_det = 0
+            else:
+                chosen_box = self.last_box
+                self.frames_since_det += 1
+
+            # 2. Top-down Keypoint Estimation with RTMPose-s
+            self._ensure_scope("mmpose")
+            samples = inference_topdown(self.pose_model, frame_bgr, bboxes=chosen_box, bbox_format="xyxy")
+            if not samples or len(samples) == 0:
+                self.last_box = None
                 return _empty_result()
 
-            # Primary person selection by box area & score
-            area = np.maximum(boxes[:, 2] - boxes[:, 0], 0) * np.maximum(boxes[:, 3] - boxes[:, 1], 0)
-            rank = 0.7 * area / max(float(area.max()), 1.0) + 0.3 * scores
-            i = int(rank.argmax())
-            chosen_box = boxes[i:i+1]
-            self.last_box = chosen_box
-            self.frames_since_det = 0
-        else:
-            chosen_box = self.last_box
-            self.frames_since_det += 1
-
-        # 2. Top-down Keypoint Estimation with RTMPose-s (ultra-fast ~14ms)
-        init_default_scope("mmpose")
-        samples = inference_topdown(self.pose_model, frame_bgr, bboxes=chosen_box, bbox_format="xyxy")
-        if not samples or len(samples) == 0:
-            self.last_box = None
-            return _empty_result()
-
-        instances = samples[0].pred_instances.cpu().numpy()
+            instances = samples[0].pred_instances.cpu().numpy()
         if not hasattr(instances, "keypoints") or len(instances.keypoints) == 0:
             self.last_box = None
             return _empty_result()

@@ -92,16 +92,25 @@ class SessionManager:
         movement_level = self._compute_movement_level(s)
         recovery_detected = bool(self._is_posture_upright(s))
 
+        active_model = self.detector.get_active_model() if hasattr(self.detector, "get_active_model") else {}
+        dataset_label = str(
+            pred.get("checkpoint_label")
+            or pred.get("dataset")
+            or active_model.get("label")
+            or active_model.get("dataset")
+            or "Le2i"
+        )
+
         return {
             "event_id": s.event_id or f"EVT_{session_id[:6]}",
             "session_id": session_id,
             "state": state,
             "detection": {
                 "model": "UAGF",
-                "dataset": "Le2i",
+                "dataset": dataset_label,
                 "adl_probability": round(adl_p, 4),
                 "fall_probability": round(fall_p, 4),
-                "decision_threshold": round(threshold, 2),
+                "decision_threshold": round(threshold, 4),
             },
             "monitoring": {
                 "ground_duration_sec": round(ground_time, 1),

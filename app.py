@@ -9,7 +9,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, UploadFile, File
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, UploadFile, File, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -101,6 +101,32 @@ def create_session():
     sessions.get(sid)
     return {
         "session_id": sid
+    }
+
+class SelectModelRequest(BaseModel):
+    model_id: str
+    session_id: Optional[str] = None
+
+@app.get("/api/models")
+def get_models():
+    return {
+        "active": uagf.get_active_model(),
+        "models": uagf.list_models(),
+    }
+
+@app.post("/api/model")
+def select_model(req: SelectModelRequest):
+    try:
+        active = uagf.select_model(req.model_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if req.session_id:
+        sessions.reset(req.session_id)
+        pose_engine.reset()
+    return {
+        "status": "switched",
+        "active": active,
+        "models": uagf.list_models(),
     }
 
 @app.get("/api/events")
@@ -263,28 +289,57 @@ async def infer_ws(
     websocket: WebSocket,
     session_id: str
 ):
+    import json
+
     await websocket.accept()
     active_websockets[session_id] = websocket
 
+    latest: Dict[str, Any] = {"data": None, "closed": False}
+    frame_ready = asyncio.Event()
+
+    async def _recv_latest_frames():
+        try:
+            while True:
+                msg = await websocket.receive()
+                if msg.get("type") == "websocket.disconnect":
+                    break
+                if "bytes" in msg and msg["bytes"]:
+                    latest["data"] = msg["bytes"]
+                    frame_ready.set()
+                elif "text" in msg and msg["text"]:
+                    try:
+                        payload = json.loads(msg["text"])
+                        b64_str = payload.get("image", "")
+                        if b64_str.startswith("data:image"):
+                            b64_str = b64_str.split(",")[1]
+                        if b64_str:
+                            latest["data"] = base64.b64decode(b64_str)
+                            frame_ready.set()
+                    except Exception:
+                        continue
+                else:
+                    break
+        except WebSocketDisconnect:
+            pass
+        except Exception as e:
+            print(f"Error in infer_ws receiver: {e}")
+        finally:
+            latest["closed"] = True
+            frame_ready.set()
+
+    recv_task = asyncio.create_task(_recv_latest_frames())
+
     try:
         while True:
-            msg = await websocket.receive()
-            if msg.get("type") == "websocket.disconnect":
+            await frame_ready.wait()
+            if latest["closed"] and latest["data"] is None:
                 break
-            if "bytes" in msg and msg["bytes"]:
-                data = msg["bytes"]
-            elif "text" in msg and msg["text"]:
-                import json
-                try:
-                    payload = json.loads(msg["text"])
-                    b64_str = payload.get("image", "")
-                    if b64_str.startswith("data:image"):
-                        b64_str = b64_str.split(",")[1]
-                    data = base64.b64decode(b64_str)
-                except Exception:
-                    continue
-            else:
-                break
+
+            data = latest["data"]
+            latest["data"] = None
+            frame_ready.clear()
+            if data is None:
+                continue
 
             res = await asyncio.to_thread(_process_client_frame, data, session_id)
             if res is None:
@@ -300,12 +355,19 @@ async def infer_ws(
                 "frame_height": fh,
                 **analysis,
             })
+            if latest["closed"]:
+                break
 
     except WebSocketDisconnect:
         pass
     except Exception as e:
         print(f"Error in infer_ws: {e}")
     finally:
+        recv_task.cancel()
+        try:
+            await recv_task
+        except (asyncio.CancelledError, Exception):
+            pass
         if active_websockets.get(session_id) == websocket:
             active_websockets.pop(session_id, None)
 

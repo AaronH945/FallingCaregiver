@@ -41,10 +41,34 @@ class UAGFAdapter:
 
     def __init__(self):
         self.external_predict: Optional[Callable] = None
+        self.external_module = None
 
         if settings.uagf_adapter_module:
             module = importlib.import_module(settings.uagf_adapter_module)
+            self.external_module = module
             self.external_predict = getattr(module, "predict_window")
+
+    def list_models(self) -> list[dict]:
+        if self.external_module is not None and hasattr(self.external_module, "list_checkpoints"):
+            return self.external_module.list_checkpoints()
+        return []
+
+    def get_active_model(self) -> dict:
+        if self.external_module is not None and hasattr(self.external_module, "get_active_checkpoint"):
+            return self.external_module.get_active_checkpoint()
+        return {
+            "id": "default",
+            "label": "Default UAGF",
+            "dataset": "le2i",
+            "threshold": float(settings.fall_threshold or 0.5),
+            "checkpoint": str(settings.uagf_checkpoint or ""),
+            "loaded": self.external_predict is not None,
+        }
+
+    def select_model(self, model_id: str) -> dict:
+        if self.external_module is not None and hasattr(self.external_module, "set_active_checkpoint"):
+            return self.external_module.set_active_checkpoint(model_id)
+        raise RuntimeError("Active UAGF adapter does not support runtime checkpoint switching.")
 
     def predict(self, raw_window: np.ndarray) -> dict:
         if self.external_predict is None:
@@ -77,4 +101,9 @@ class UAGFAdapter:
             "fall_probability": p_fall,
             "decision_threshold": threshold,
             "source": str(raw.get("source", "UPFALL_UAGF")),
+            "dataset": str(raw.get("dataset", "le2i")),
+            "checkpoint_id": str(raw.get("checkpoint_id", raw.get("dataset", "le2i"))),
+            "checkpoint_label": str(raw.get("checkpoint_label", raw.get("dataset", "le2i"))),
+            "seed": raw.get("seed"),
+            "fold": raw.get("fold"),
         }

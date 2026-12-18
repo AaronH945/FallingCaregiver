@@ -1,11 +1,13 @@
 {
   "model": "UAGF",
   "use_motion_se": true,
-  "dataset": "le2i",
+  "dataset": "multi",
   "training": "scratch",
-  "default_seed": 42,
-  "default_fold": 1,
-  "selection_note": "Seed 42 / fold 1 is a reproducibility default, not selected by outer-test score; no final full-data deployment model.",
+  "method": "uagf_optuna_aug",
+  "default_checkpoint": "le2i",
+  "default_seed": 123,
+  "default_fold": 3,
+  "selection_note": "Top-1 validation checkpoint per dataset from dlfd_uagf_optuna_augmentation (Le2i, UP-Fall, UR-Fall).",
   "labels": {
     "ADL": 0,
     "FALL": 1
@@ -32,7 +34,7 @@
     "bone",
     "motion"
   ],
-  "original_pose": "MMPose COCO-17 from existing Le2i NPZ; original extraction reference retained",
+  "original_pose": "MMPose / YOLO COCO-17 pose sequence",
   "fps": "all decoded source frames; no FPS resampling in notebook",
   "window_stride": null,
   "window_stride_note": "Training used whole clips, so sliding stride was not defined. Web scheduler must choose and disclose its own policy.",
@@ -40,125 +42,55 @@
   "meta_classifier": null,
   "checkpoints": [
     {
-      "seed": 42,
-      "fold": 1,
-      "checkpoint": "checkpoints/seed_42/fold1_best.pt",
-      "threshold": 0.7,
-      "source_checkpoint": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_scratch/20261017_211057/le2i/fold1_best.pt",
-      "source_result": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_3seed_paired/paired_seed42_123_2026_v1/le2i/motion_se/seed_42/fold1_result.json"
-    },
-    {
-      "seed": 42,
-      "fold": 2,
-      "checkpoint": "checkpoints/seed_42/fold2_best.pt",
-      "threshold": 0.16482919454574585,
-      "source_checkpoint": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_scratch/20261017_211057/le2i/fold2_best.pt",
-      "source_result": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_3seed_paired/paired_seed42_123_2026_v1/le2i/motion_se/seed_42/fold2_result.json"
-    },
-    {
-      "seed": 42,
-      "fold": 3,
-      "checkpoint": "checkpoints/seed_42/fold3_best.pt",
-      "threshold": 0.5499999999999999,
-      "source_checkpoint": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_scratch/20261017_211057/le2i/fold3_best.pt",
-      "source_result": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_3seed_paired/paired_seed42_123_2026_v1/le2i/motion_se/seed_42/fold3_result.json"
-    },
-    {
-      "seed": 42,
-      "fold": 4,
-      "checkpoint": "checkpoints/seed_42/fold4_best.pt",
-      "threshold": 0.5,
-      "source_checkpoint": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_scratch/20261017_211057/le2i/fold4_best.pt",
-      "source_result": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_3seed_paired/paired_seed42_123_2026_v1/le2i/motion_se/seed_42/fold4_result.json"
-    },
-    {
-      "seed": 42,
-      "fold": 5,
-      "checkpoint": "checkpoints/seed_42/fold5_best.pt",
-      "threshold": 0.5,
-      "source_checkpoint": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_scratch/20261017_211057/le2i/fold5_best.pt",
-      "source_result": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_3seed_paired/paired_seed42_123_2026_v1/le2i/motion_se/seed_42/fold5_result.json"
-    },
-    {
-      "seed": 123,
-      "fold": 1,
-      "checkpoint": "checkpoints/seed_123/fold1_best.pt",
-      "threshold": 0.9349999999999999,
-      "source_checkpoint": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_3seed_paired/paired_seed42_123_2026_v1/le2i/motion_se/seed_123/fold1_best.pt",
-      "source_result": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_3seed_paired/paired_seed42_123_2026_v1/le2i/motion_se/seed_123/fold1_result.json"
-    },
-    {
-      "seed": 123,
-      "fold": 2,
-      "checkpoint": "checkpoints/seed_123/fold2_best.pt",
-      "threshold": 0.9199999999999999,
-      "source_checkpoint": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_3seed_paired/paired_seed42_123_2026_v1/le2i/motion_se/seed_123/fold2_best.pt",
-      "source_result": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_3seed_paired/paired_seed42_123_2026_v1/le2i/motion_se/seed_123/fold2_result.json"
-    },
-    {
+      "id": "le2i",
+      "label": "Le2i (Seed 123 / Fold 3)",
+      "dataset": "le2i",
       "seed": 123,
       "fold": 3,
-      "checkpoint": "checkpoints/seed_123/fold3_best.pt",
-      "threshold": 0.30687853693962097,
-      "source_checkpoint": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_3seed_paired/paired_seed42_123_2026_v1/le2i/motion_se/seed_123/fold3_best.pt",
-      "source_result": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_3seed_paired/paired_seed42_123_2026_v1/le2i/motion_se/seed_123/fold3_result.json"
+      "method": "uagf_optuna_aug",
+      "epoch": 8,
+      "checkpoint": "checkpoints/le2i_seed123_fold3_best.pt",
+      "threshold": 0.11227522790431976,
+      "validation_metrics": {
+        "n": 34,
+        "accuracy": 0.9705882352941176,
+        "f1_fall": 0.9714285714285714,
+        "roc_auc": 0.9480968858131488
+      }
     },
     {
-      "seed": 123,
-      "fold": 4,
-      "checkpoint": "checkpoints/seed_123/fold4_best.pt",
-      "threshold": 0.4471644461154938,
-      "source_checkpoint": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_3seed_paired/paired_seed42_123_2026_v1/le2i/motion_se/seed_123/fold4_best.pt",
-      "source_result": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_3seed_paired/paired_seed42_123_2026_v1/le2i/motion_se/seed_123/fold4_result.json"
-    },
-    {
-      "seed": 123,
+      "id": "upfall",
+      "label": "UP-Fall (Seed 42 / Fold 5)",
+      "dataset": "upfall",
+      "seed": 42,
       "fold": 5,
-      "checkpoint": "checkpoints/seed_123/fold5_best.pt",
-      "threshold": 0.565,
-      "source_checkpoint": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_3seed_paired/paired_seed42_123_2026_v1/le2i/motion_se/seed_123/fold5_best.pt",
-      "source_result": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_3seed_paired/paired_seed42_123_2026_v1/le2i/motion_se/seed_123/fold5_result.json"
+      "method": "uagf_optuna_aug",
+      "epoch": 12,
+      "checkpoint": "checkpoints/upfall_seed42_fold5_best.pt",
+      "threshold": 0.30709370970726013,
+      "validation_metrics": {
+        "n": 198,
+        "accuracy": 1.0,
+        "f1_fall": 1.0,
+        "roc_auc": 1.0
+      }
     },
     {
-      "seed": 2026,
-      "fold": 1,
-      "checkpoint": "checkpoints/seed_2026/fold1_best.pt",
-      "threshold": 0.4710266888141632,
-      "source_checkpoint": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_3seed_paired/paired_seed42_123_2026_v1/le2i/motion_se/seed_2026/fold1_best.pt",
-      "source_result": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_3seed_paired/paired_seed42_123_2026_v1/le2i/motion_se/seed_2026/fold1_result.json"
-    },
-    {
-      "seed": 2026,
+      "id": "urfall",
+      "label": "UR-Fall (Seed 42 / Fold 2)",
+      "dataset": "urfall",
+      "seed": 42,
       "fold": 2,
-      "checkpoint": "checkpoints/seed_2026/fold2_best.pt",
-      "threshold": 0.14422963559627533,
-      "source_checkpoint": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_3seed_paired/paired_seed42_123_2026_v1/le2i/motion_se/seed_2026/fold2_best.pt",
-      "source_result": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_3seed_paired/paired_seed42_123_2026_v1/le2i/motion_se/seed_2026/fold2_result.json"
-    },
-    {
-      "seed": 2026,
-      "fold": 3,
-      "checkpoint": "checkpoints/seed_2026/fold3_best.pt",
-      "threshold": 0.30043432116508484,
-      "source_checkpoint": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_3seed_paired/paired_seed42_123_2026_v1/le2i/motion_se/seed_2026/fold3_best.pt",
-      "source_result": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_3seed_paired/paired_seed42_123_2026_v1/le2i/motion_se/seed_2026/fold3_result.json"
-    },
-    {
-      "seed": 2026,
-      "fold": 4,
-      "checkpoint": "checkpoints/seed_2026/fold4_best.pt",
-      "threshold": 0.49930137395858765,
-      "source_checkpoint": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_3seed_paired/paired_seed42_123_2026_v1/le2i/motion_se/seed_2026/fold4_best.pt",
-      "source_result": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_3seed_paired/paired_seed42_123_2026_v1/le2i/motion_se/seed_2026/fold4_result.json"
-    },
-    {
-      "seed": 2026,
-      "fold": 5,
-      "checkpoint": "checkpoints/seed_2026/fold5_best.pt",
-      "threshold": 0.5,
-      "source_checkpoint": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_3seed_paired/paired_seed42_123_2026_v1/le2i/motion_se/seed_2026/fold5_best.pt",
-      "source_result": "/work2/project/Falling/Falling/Uncertainty-guided adaptive gated fusion/runs/uagf_motion_se_3seed_paired/paired_seed42_123_2026_v1/le2i/motion_se/seed_2026/fold5_result.json"
+      "method": "uagf_optuna_aug",
+      "epoch": 7,
+      "checkpoint": "checkpoints/urfall_seed42_fold2_best.pt",
+      "threshold": 0.8599999999999999,
+      "validation_metrics": {
+        "n": 12,
+        "accuracy": 1.0,
+        "f1_fall": 1.0,
+        "roc_auc": 1.0
+      }
     }
-  ],
-  "evaluation_group": "original source video; not verified subject-disjoint"
+  ]
 }

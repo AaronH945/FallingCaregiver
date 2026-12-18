@@ -1,24 +1,27 @@
 {
   "passed": true,
-  "strict_checkpoints_loaded": 15,
+  "strict_checkpoints_loaded": 3,
   "preprocessing_exact_match": true,
   "original_probabilities": [
-    0.6703606843948364,
-    0.32963934540748596
+    0.901491641998291,
+    0.0985083058476448
   ],
   "runtime_result": {
-    "adl_probability": 0.6703606843948364,
-    "fall_probability": 0.32963934540748596,
+    "adl_probability": 0.901491641998291,
+    "fall_probability": 0.0985083058476448,
     "label": "ADL",
     "raw_label": "ADL",
-    "decision_threshold": 0.7,
-    "source": "LE2I_UAGF_MOTION_SE",
-    "seed": 42,
-    "fold": 1,
+    "decision_threshold": 0.11227522790431976,
+    "source": "LE2I_UAGF_OPTUNA_AUG",
+    "dataset": "le2i",
+    "checkpoint_id": "le2i",
+    "checkpoint_label": "Le2i (Seed 123 / Fold 3)",
+    "seed": 123,
+    "fold": 3,
     "gate_weights": [
-      0.38343337178230286,
-      0.31989434361457825,
-      0.2966722846031189
+      0.5283210873603821,
+      0.2379087656736374,
+      0.23377014696598053
     ]
   },
   "tolerance": {

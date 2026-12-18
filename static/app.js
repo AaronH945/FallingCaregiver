@@ -20,6 +20,7 @@ async function init() {
   ).textContent = `Session ${sessionId}`;
 
   openWS();
+  await loadModels();
   refreshEvents();
   refreshNotifications();
   refreshAgentStatus();
@@ -28,6 +29,85 @@ async function init() {
     "ai",
     "系統已就緒。可使用 Webcam 或上傳影片開始測試。"
   );
+}
+
+function updateModelThresholdBadge(threshold, loaded = true) {
+  const badge = document.getElementById("modelThresholdBadge");
+  if (!badge) return;
+  if (typeof threshold === "number" && Number.isFinite(threshold)) {
+    badge.textContent = `門檻 ${threshold.toFixed(3)}`;
+    badge.title = loaded ? "已載入驗證最佳門檻" : "預設驗證最佳門檻";
+  } else {
+    badge.textContent = "門檻 --";
+  }
+}
+
+async function loadModels() {
+  const select = document.getElementById("modelSelect");
+  if (!select) return;
+  try {
+    const res = await fetch("/api/models");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const models = Array.isArray(data.models) ? data.models : [];
+    const active = data.active || {};
+
+    if (models.length > 0) {
+      select.innerHTML = "";
+      for (const m of models) {
+        const opt = document.createElement("option");
+        opt.value = m.id;
+        const f1 = m.validation_metrics?.f1_fall;
+        const f1Text = typeof f1 === "number" ? ` · F1 ${(f1 * 100).toFixed(1)}%` : "";
+        opt.textContent = `${m.label || m.id}${f1Text}`;
+        if (active.id && m.id === active.id) {
+          opt.selected = true;
+        }
+        select.appendChild(opt);
+      }
+      if (active.id) {
+        select.value = active.id;
+      }
+    }
+    updateModelThresholdBadge(active.threshold, active.loaded);
+  } catch (err) {
+    console.warn("Failed to load UAGF models:", err);
+  }
+}
+
+const modelSelectEl = document.getElementById("modelSelect");
+if (modelSelectEl) {
+  modelSelectEl.addEventListener("change", async (e) => {
+    const modelId = e.target.value;
+    if (!modelId) return;
+    modelSelectEl.disabled = true;
+    try {
+      const res = await fetch("/api/model", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model_id: modelId, session_id: sessionId })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.detail || `HTTP ${res.status}`);
+      }
+      const active = data.active || {};
+      updateModelThresholdBadge(active.threshold, true);
+      resetLiveMetricsUI();
+      refreshAgentStatus();
+      const thText = typeof active.threshold === "number" ? active.threshold.toFixed(4) : "--";
+      addChat(
+        "ai",
+        `🧠 已切換 UAGF 權重為「${active.label || modelId}」（門檻 ${thText}，檔案 ${active.checkpoint || ""}）。`
+      );
+    } catch (err) {
+      console.error("Failed to switch UAGF model:", err);
+      addChat("ai", `⚠️ 切換 UAGF 權重失敗：${err.message}`);
+      await loadModels();
+    } finally {
+      modelSelectEl.disabled = false;
+    }
+  });
 }
 
 async function refreshAgentStatus() {
@@ -380,33 +460,35 @@ function stopSource(notifyServer = true) {
 function startFrameLoop() {
   if (frameTimer) clearInterval(frameTimer);
   isFrameInFlight = false;
-  // 每 35ms 檢查發送新幀 (以即時 backpressure 控制：前一幀未完成時自動跳過，杜絕任何累積延遲)
-  frameTimer = setInterval(sendFrame, 35);
+  // 立即啟動首幀推論，並以低頻保底定時器防止異常中斷；實際節奏由回傳後即刻觸發下一幀維持零積壓同步
+  sendFrame();
+  frameTimer = setInterval(sendFrame, 120);
 }
 
 async function sendFrame() {
   if (
     !ws ||
     ws.readyState !== WebSocket.OPEN ||
+    !isSourceRunning ||
+    !stream ||
     video.readyState < 2
   ) return;
 
   const now = Date.now();
   if (isFrameInFlight) {
-    if (now - frameInFlightTimestamp > 250) {
-      // 超時保護：若伺服器超過 250ms 未回應，重設標誌避免死鎖
+    if (now - frameInFlightTimestamp > 5000) {
+      // 僅在伺服器逾 5 秒無回應時重設（避免過短超時導致幀堆積排隊）
       isFrameInFlight = false;
     } else {
-      return; // 前一幀推論尚未回傳，直接略過此訊框以保持畫面 100% 同步
+      return;
     }
   }
 
   if (ws.bufferedAmount && ws.bufferedAmount > 0) {
-    return; // WebSocket 傳輸緩衝區尚未清空，跳過本幀避免佇列阻塞
+    return;
   }
 
-  // 智慧等比縮放至最大寬度 400 (大幅壓低編碼與傳輸耗時至 2ms 內，徹底消除延遲)
-  const maxW = 400;
+  const maxW = 360;
   const vw = video.videoWidth || 640;
   const vh = video.videoHeight || 480;
   const scale = Math.min(1.0, maxW / vw);
@@ -429,7 +511,7 @@ async function sendFrame() {
       capture.toBlob(resolve, "image/jpeg", 0.5)
     );
 
-    if (!blob || !ws || ws.readyState !== WebSocket.OPEN || !isSourceRunning) {
+    if (!blob || !ws || ws.readyState !== WebSocket.OPEN || !isSourceRunning || !stream) {
       isFrameInFlight = false;
       return;
     }
@@ -475,6 +557,13 @@ function handleInference(d) {
     d.frame_height
   );
 
+  // Webcam 模式下收到骨架結果後立即排程下一幀，對齊 GPU 實際處理速度且無排隊延遲
+  if (!d.frame_image && stream && isSourceRunning) {
+    requestAnimationFrame(() => {
+      if (isSourceRunning && stream) sendFrame();
+    });
+  }
+
   const pFall =
     d.prediction?.fall_probability || 0;
 
@@ -500,6 +589,10 @@ function handleInference(d) {
     "ground"
   ).textContent =
     `${d.ground_time_sec || 0}s`;
+
+  if (typeof d.prediction?.decision_threshold === "number") {
+    updateModelThresholdBadge(d.prediction.decision_threshold, true);
+  }
 
   if (d.event?.new)
     refreshEvents();
